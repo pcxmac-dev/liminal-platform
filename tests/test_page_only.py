@@ -170,13 +170,17 @@ def test_over_http_it_is_refused_when_the_login_says_you_are_not_there():
         app.stop()
 
 
-def test_over_http_it_is_asked_when_the_login_says_you_are_there_or_there_is_no_login():
+def test_over_http_it_is_asked_when_the_login_says_you_are_there(person, monkeypatch):
     decider = Decider()
     app = _apps(decider)
     try:
-        # the tests' platform holds no login (LIMINAL_PLATFORM_LOGIN_URL none): None, nothing to prove
+        # the tests' platform holds a stand-in login that shows a person (conftest's person): the login itself is asked
         assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t1"]}) == (
             200, {"answer": {"said": "t1: once", "ok": True}})
+        if PROVES:
+            assert isinstance(app.login_object(), person) and app.login_object().asked == [None]
+            monkeypatch.setattr(person, "shown", False)  # signed out: the same ask is refused
+            assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t1"]})[0] == 401
         app.present = lambda handler: True
         assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t2", "deny"]})[0] == 200
         job = {"action": "hook", "hook": "approve", "args": ["x"]}
@@ -278,8 +282,10 @@ def test_every_hook_of_a_plugin_whose_words_cannot_be_read_is_refused():
 def test_on_a_library_before_the_two_words_the_platform_holds_them_itself(monkeypatch):
     """A liminal-libs before 1.66.0 has neither apps/asking.py, internal.py's reading of the two words nor App.present:
     the platform reads the words from the plugin itself and holds them all the same. Over HTTP a hook only other
-    plugins ask is refused and one only its page asks is asked (there is no proof to ask); a plugin's ask of one only
-    its page asks is refused, and of one only other plugins ask, asked; words it cannot read refuse every hook."""
+    plugins ask is refused; one only its page asks is refused too since 0.42.2: with no proof to ask no one is shown
+    to be there, where it was asked for anyone until then (the platform needs liminal-libs 1.103.0, which has the
+    proof). A plugin's ask of one only its page asks is refused, and of one only other plugins ask, asked; words it
+    cannot read refuse every hook."""
     from test_plugin_only import Harness, Minter
 
     import liminal_platform.app as app_module
@@ -290,11 +296,11 @@ def test_on_a_library_before_the_two_words_the_platform_holds_them_itself(monkey
     decider, agent, minter, harness, unreadable = Decider(), Agent(), Minter(), Harness(), Unreadable()
     app = _apps(decider, agent, minter, harness, unreadable)
     try:
-        assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t1"]})[0] == 200
+        assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t1"]})[0] == 401
         said = agent.decide_for_me()
         assert said == {"refused": 403, "words": "decider's decide is asked only from its page, never by another "
                                                  "plugin: agent asked it."}
-        assert [a[0] for a in decider.asked] == ["decide"]
+        assert decider.asked == []
         status, said = _api(app, "POST", "/api/machines/minter/ask", {"hook": "mint", "args": []})
         assert status == 403 and said["words"] == ("minter's mint is asked only by another plugin, never from a page, "
                                                    "by a program or by minter itself.")

@@ -16,7 +16,7 @@ from __future__ import annotations
 MACHINE = "/api/machines/{name}"  # one machine plugin's routes start here
 # 0.39.1: what is said of a route of the page's own that changes something, and of a login terminal's four: none asks
 # a hook by name, so the platform asks its login there itself (PlatformApp._at_the_page), as for a page-only hook
-AT_THE_PAGE = "; refused (401) when the login says you are not at the page"
+AT_THE_PAGE = "; refused (401) unless the login shows you at the page"
 # 0.42.2: what is said of a read that reaches a plugin for the page's draw (PlatformApp._drawing): answered whoever
 # asks, the plugin told who did, so it can keep what is a person's for its own page
 AS_THE_PAGE = "; asked as the page when the login shows you there, as no one otherwise"
@@ -42,7 +42,7 @@ ROUTES = (
                                          "connect, share, port, credentials or forget; a change only once confirmed "
                                          "(confirm: true), a refusal with what accepts it (a server off this machine: "
                                          "asked twice); a password never logged or echoed; a change (all but test)"
-                                         " refused (401) when the login says you are not at the page", "change", "page"),
+                                         " refused (401) unless the login shows you at the page", "change", "page"),
     ("POST", "/api/needs/internet", "the internet switch {rule: system | there} (0.40.0): how every plugin's internet "
                                     "need is judged, as this system judges it or taken as there; held in memory, kept "
                                     "in the signed-in person's own store when their login keeps settings (kept: true)"
@@ -66,7 +66,7 @@ ROUTES = (
     ("POST", MACHINE + "/job", "a job started {action: install | update | hook, hook, args}: its setup, its "
                                "packages' update, or one of its JOB_HOOKS with its arguments (a hook refused as /ask "
                                "refuses it; the page its asker, in the job's own thread too); an install or an update"
-                               " refused (401) when the login says you are not at the page", "change", "page"),
+                               " refused (401) unless the login shows you at the page", "change", "page"),
     ("POST", MACHINE + "/terminal", "its login terminal opened, or the one open given back from its last lines"
      + AT_THE_PAGE, "stream", "page"),
     ("GET", MACHINE + "/terminal", "its terminal's output after an offset (?since=, ?wait=)" + AT_THE_PAGE,
@@ -79,7 +79,7 @@ ROUTES = (
      "change", "page"),
     ("POST", MACHINE + "/ask", "one of its hooks asked by name {hook, args}: the arguments by position, its answer "
                                "as JSON, its refusal in its own words; one only other plugins ask refused (403), one "
-                               "only its page asks refused (401) when the login says you are not there; a read asked "
+                               "only its page asks refused (401) unless the login shows you there; a read asked "
                                "as the page when the login shows you there, as no one otherwise", "ask", "page"),
     ("POST", MACHINE + "/rpc", "an agent's request, handed whole to the hook its RPC_HOOK names (MCP's JSON-RPC): "
                                "its method, the allow-listed headers, its JSON body and gone(); the hook's answer "

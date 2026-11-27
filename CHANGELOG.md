@@ -2,32 +2,49 @@
 
 ## 0.42.2 (2026-11-27)
 
-The review of 0.42.x (item 14): its two findings on the platform, rated P2, and one more in the same gates. The
-library's half is liminal-libs 1.111.0; the platform closes on an older library too.
+The review of 0.42.x (item 14): its two findings on the platform, rated P2, one more in the same gates, and the
+user's answers to what they left open (2026-11-27). The library's half is liminal-libs 1.111.0; the platform closes
+on an older library too.
 
 - **A platform whose login could not be made shows no one.** The library's `App.present` answered None when
   liminal-login could not be imported or its store could not be opened, and the platform read None as "no login".
   Every hook a person alone asks, each of the page's own routes (a plugin's settings, its switches, its setup, a
   job's Cancel, a change in the Databases section) and a login terminal were then open to any program on the machine
-  for as long as the platform ran, with one line in its log. None now means "no login" only for a platform started
-  with none (`LIMINAL_PLATFORM_LOGIN_URL=none`). One that should hold its login and does not refuses (401) whatever
-  a person alone asks, in words that say why and what puts it right (the library's `App.login_problem`, or the
-  platform's own on a library before 1.111.0). Its page is served as before, and a read is still answered.
+  for as long as the platform ran, with one line in its log. One that should hold its login and does not refuses
+  (401) whatever a person alone asks, in words that say why and what puts it right (the library's
+  `App.login_problem`, or the platform's own on a library before 1.111.0). Its page is served as before, and a read
+  is still answered.
+- **A platform started with its login turned off refuses what a person alone asks** (the user: "Refuse page-only
+  asks"). `LIMINAL_PLATFORM_LOGIN_URL=none` gave a platform that answered everything, for any program on the machine:
+  every hook a person alone asks, the page's own routes, a login terminal. With no login there is no person to show,
+  so each is refused (401), in words that name the variable, its word, and how the login is turned on (start the
+  platform again without it, then sign in). A plain read still answers, and names no asker; the page is served with
+  no sign-in, as before. The library's None is no one now, whatever library the platform runs on. For a suite or a
+  script that relied on the open path: give the platform a login instead (liminal-libs 1.111.0's
+  `apps.standins.PersonLogin` in a test).
+- **Once the platform stops, the stop is what is said.** A stopped platform holds no login, so what a person alone
+  asks would have been refused as a missing sign-in (401); it is refused as before (503, "the platform is stopping"),
+  until it starts again.
 - **The Databases section's node makes a change only where the page's own route would** (liminal-libs 1.111.0's
   `DatabasesHillock`): its `change` skipped the login the route asks, for any program of this user. It is refused
-  (401) wherever the platform holds a login, or should; a platform started with no sign-in makes it as before. Held
-  here by the platform's own tests.
+  (401) wherever the platform holds a login, or holds none (not made, or turned off: the refusal that crosses to the
+  asker says which). Held here by the platform's own tests.
 - **A plugin is asked as its page only for a person the login shows.** The page draws a plugin from `GET
   /api/machines/{name}`, which read its status naming no asker, for the page and for any program alike; and a read
   asked by name (`POST .../ask`: a tab's hook, its status) was handed over as the page for every POST, signed in or
   not. So a plugin could not keep what is a person's in its status for its own page. A read over HTTP is now asked
-  as the page (`asking.asker()` is `"page"`) when the login shows a person there, or when the platform holds no
-  login, and as no one otherwise: a program's request, a browser not signed in, a login that could not be made. It
-  is answered either way, and nothing is refused for it. So for a plugin's status (`GET /api/machines/{name}`,
+  as the page (`asking.asker()` is `"page"`) when the login shows a person there, and as no one otherwise: a
+  program's request, a browser not signed in, a platform that holds no login. It is answered either way, and nothing
+  is refused for it. So for a plugin's status (`GET /api/machines/{name}`,
   `/api/machines`, `/api/status`), its check, the instances, the AI assistants and the Databases section, and for
   every read asked by name. `GET /api/overview` and a job's lines ask no plugin, as before.
 - **A plugin is attached and let go as no one**, whoever's read settled it: the lifecycle is the platform's own act,
   also under its page's draw.
+- **The suite's platforms hold a stand-in login that shows a person** (`tests/conftest.py`'s `person`, every test;
+  the user: "give tests a stand-in login that shows a person (a fixture), rather than keeping an open path for
+  tests"). The suite turned the login off, and 81 of its tests asked what is a person's through that open path; they
+  ask through the stand-in now (eleven of them changed besides). A test of who is there says so on the stand-in
+  (`shown`: everyone, no one, or the request with its cookie); the real login is never made.
 - For a plugin that answers a reader that names no one with less: what the platform settles a plugin by must stay in
   it (`present`, `valid`, `applies`, `why`). The platform attaches and lets go by the last status read, whoever
   asked it.

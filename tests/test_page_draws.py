@@ -3,10 +3,10 @@ from GET /api/machines/{name}, which read its status naming no asker, for the pa
 hook asked by name (POST .../ask) was handed over as the page, and that for every POST, signed in or not. So a status
 that holds what is a person's (a cloud account's hosts, the VMs here) could not keep it for its page.
 
-Now a read over HTTP is asked as the page (asking.asker() is "page") when the platform's login shows a person there,
-or when the platform holds no login at all, as a hook only its page asks is asked then; and as no one when the login
-does not show them: a program's request, a browser not signed in, a proof that fails. It is answered either way, and
-nothing is refused for it. So for everything the page draws a plugin from: its status (GET /api/machines/{name}, GET
+Now a read over HTTP is asked as the page (asking.asker() is "page") when the platform's login shows a person there;
+and as no one otherwise: a program's request, a browser not signed in, a proof that fails, a platform that holds no
+login (it could not be made, or you turned it off). It is answered either way, and nothing is refused for it. So for
+everything the page draws a plugin from: its status (GET /api/machines/{name}, GET
 /api/machines, GET /api/status), its check, the instances, the AI assistants, the Databases section; and for a read
 asked by name (a tab's hook, its status). The overview and a job's lines ask no plugin, and the login nothing. A
 plugin is attached and let go as no one, whoever's read settled it.
@@ -129,7 +129,7 @@ def _shows(app, said, seen=None):
     app.present = lambda handler: (seen.append(handler) if seen is not None else None) or said
 
 
-def test_its_status_is_asked_as_the_page_only_when_the_login_shows_a_person_there():
+def test_its_status_is_asked_as_the_page_only_when_the_login_shows_a_person_there(person, monkeypatch):
     drawn, seen = Drawn(), []
     app = _app(drawn)
     try:
@@ -146,9 +146,17 @@ def test_its_status_is_asked_as_the_page_only_when_the_login_shows_a_person_ther
 
         app.present = fails  # a proof that fails proves nothing: no one
         assert _get(app, "/api/machines/drawn")[0] == 200 and drawn.asked[-1] == ("status", None)
-        del app.present  # this suite's platform holds no login (LIMINAL_PLATFORM_LOGIN_URL none): its page asks, as
-        assert _get(app, "/api/machines/drawn")[0] == 200  # a hook only its page asks is asked then
-        assert drawn.asked[-1] == ("status", PAGE) and len(drawn.asked) == 4
+        app.present = lambda handler: None  # a library's None (it held no login): no one, where it was the page
+        assert _get(app, "/api/machines/drawn")[0] == 200 and drawn.asked[-1] == ("status", None)
+        del app.present  # this suite's platform as it is: its stand-in login is asked, and shows a person
+        assert _get(app, "/api/machines/drawn")[0] == 200
+        assert drawn.asked[-1] == ("status", PAGE) and len(drawn.asked) == 5
+        monkeypatch.setattr(person, "shown", False)  # signed out there: no one
+        assert _get(app, "/api/machines/drawn")[0] == 200 and drawn.asked[-1] == ("status", None)
+        monkeypatch.setattr(person, "shown", True)
+        monkeypatch.setenv("LIMINAL_PLATFORM_LOGIN_URL", "none")  # its login turned off: answered, naming no one
+        assert _get(app, "/api/machines/drawn")[0] == 200 and drawn.asked[-1] == ("status", None)
+        assert len(drawn.asked) == 7
     finally:
         app.stop()
 
@@ -160,7 +168,7 @@ def test_every_read_the_page_draws_a_machine_plugin_from_is_asked_the_same_way(p
     drawn = Drawn()
     app = _app(drawn)
     try:
-        for said, who in ((True, PAGE), (False, None), (None, PAGE)):  # a person shown; no one; no login at all
+        for said, who in ((True, PAGE), (False, None), (None, None)):  # a person shown; no one; no login at all
             drawn.asked.clear()
             _shows(app, said)
             assert _get(app, path)[0] == 200
@@ -173,7 +181,7 @@ def test_the_ai_assistants_are_asked_the_same_way():
     bot = Asked()
     app = _app(assistants={"bot": bot}, settings=lambda: object())
     try:
-        for said, who in ((True, PAGE), (False, None), (None, PAGE)):
+        for said, who in ((True, PAGE), (False, None), (None, None)):
             _shows(app, said)
             status, got = _get(app, "/api/assistants")
             assert status == 200 and got["assistants"][0]["state"] == "active"
@@ -201,7 +209,7 @@ def test_the_databases_section_is_asked_the_same_way(tmp_path, monkeypatch):
     monkeypatch.setenv("LIMINAL_DB", str(tmp_path / "data" / "liminal.db"))
     app = PlatformApp(log=lambda m: None, login=EnvironmentLogin(env={}), machines={}, assistants={})
     try:
-        for said, who in ((True, PAGE), (False, None), (None, PAGE)):
+        for said, who in ((True, PAGE), (False, None), (None, None)):
             _shows(app, said)
             status, got = _get(app, "/api/databases/plugins")
             assert status == 200 and [p["name"] for p in got["plugins"]] == ["sqlite"]
@@ -217,7 +225,7 @@ def test_a_read_asked_by_name_is_answered_whoever_asks_and_names_the_page_only_f
     app = _app(drawn)
     asks = [("rows", {"rows": []}), ("look", {"seen": True}), ("status", None)]
     try:
-        for said, who in ((True, PAGE), (False, None), (None, PAGE)):
+        for said, who in ((True, PAGE), (False, None), (None, None)):
             drawn.asked.clear()
             del seen[:]
             _shows(app, said, seen)

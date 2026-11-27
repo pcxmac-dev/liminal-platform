@@ -8,13 +8,43 @@ import time
 import pytest
 
 from liminal_libs import docker as docker_mod
-from liminal_libs.apps import Refused
+from liminal_libs.apps import App, Refused
 from liminal_libs.docker import Instance
 from liminal_libs.machines import MachinePlugin
 from liminal_libs.machines.terminal import Output
 
 import liminal_platform.app as app_module
 from liminal_platform.app import PlatformApp
+
+try:  # liminal-libs 1.111.0: the stand-in login every app's suite gives its app
+    from liminal_libs.apps.standins import PersonLogin
+except ImportError:  # a library before it: the same stand-in, here
+    class PersonLogin(App):
+        """The login a platform holds, standing in for liminal-login's: made as the frame makes it (log=,
+        superclass=), it opens no store and no port. Whether a person is shown is its class's word: `shown` True
+        (everyone who asks, a test's request of None too), False (no one), "cookie" (a request carrying COOKIE)."""
+
+        NAME, TITLE, ICON = "login", "Login (a stand-in)", "lambda"
+        COOKIE = "liminal_login_standin=person"
+        shown: object = True
+
+        def __init__(self, log=print, superclass=None):
+            super().__init__(log)
+            self.superclass = superclass
+            self.asked: list = []
+
+        def session(self, handler):
+            self.asked.append(handler)
+            if type(self).shown == "cookie":
+                headers = getattr(handler, "headers", None)
+                return "a stand-in session" if self.COOKIE in ((headers.get("Cookie") if headers is not None else "")
+                                                               or "") else None
+            return "a stand-in session" if type(self).shown is True else None
+
+        def api(self, handler, method, path, query, body):
+            if method == "GET" and path == "/api/status":
+                return 200, {"signedIn": self.session(handler) is not None}
+            return super().api(handler, method, path, query, body)
 
 
 class Reached(BaseException):
@@ -168,7 +198,26 @@ def _folders_of_the_tests_own(monkeypatch, tmp_path):
     machine's."""
     monkeypatch.setenv("LIMINAL_PLATFORM_DIR", str(tmp_path / "platform"))
     monkeypatch.setenv("LIMINAL_UI_FILE", str(tmp_path / "ui.json"))
-    monkeypatch.setenv("LIMINAL_PLATFORM_LOGIN_URL", "none")  # no login app reached or started (a test sets a stand-in)
+
+
+@pytest.fixture(autouse=True)
+def person(monkeypatch, tmp_path):
+    """Every test (0.42.2; the user, 2026-11-27: "give tests a stand-in login that shows a person (a fixture), rather
+    than keeping an open path for tests"): a platform a test builds holds a stand-in login, PersonLogin, which shows a
+    person to be there for every request, a test's own request of None too. So what is a person's at the platform's
+    page (a hook its page alone asks, the page's own routes) is asked in a test as a person asks it. Until now this
+    suite turned the login off (LIMINAL_PLATFORM_LOGIN_URL none) and such a platform answered everything; one started
+    so shows no one now, and refuses it. The real login is never made (liminal-login is not imported, no store
+    opened); were one made all the same, its folder would be the test's own.
+
+    A test of who is there says so on the stand-in it is given: `monkeypatch.setattr(person, "shown", False)` (no
+    one), `"cookie"` (only a request that carries person.COOKIE); or it names a login class of its own
+    (PlatformApp.LOGIN_CLASS), or turns the login off by the variable, as you would."""
+    monkeypatch.setattr(PlatformApp, "LOGIN_CLASS", PersonLogin)
+    monkeypatch.setattr(PersonLogin, "shown", True)
+    monkeypatch.delenv("LIMINAL_PLATFORM_LOGIN_URL", raising=False)
+    monkeypatch.setenv("LIMINAL_LOGIN_DIR", str(tmp_path / "login"))
+    return PersonLogin
 
 
 @pytest.fixture(autouse=True)

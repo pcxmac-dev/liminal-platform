@@ -184,23 +184,24 @@ one otherwise.
   refused to every plugin, even when the word names it.
 - A hook its `PAGE_ONLY_HOOKS` names (the MCP plugin's decisions) is asked only from its page: a plugin's ask of it is
   refused (403), and noted in Connections as an ask that failed. Over HTTP it is asked when the login says you are
-  there (`App.present`: today, a browser signed in to the platform's login), refused (401) when it says you are not,
-  and asked when the platform holds no login. A signed-in session can be opened by any program that signs in as the
-  passwordless user: it is a speed bump, not a proof. The proof the user picks later takes its place there.
+  there (`App.present`: today, a browser signed in to the platform's login) and refused (401) otherwise: when it says
+  you are not, and (0.42.2) when the platform holds no login, since no one can be shown there. A signed-in session
+  can be opened by any program that signs in as the passwordless user: it is a speed bump, not a proof. The proof the
+  user picks later takes its place there.
 - The page's own routes ask the login the same way (0.39.1). They ask no hook by name, so no plugin's word reaches
   them: a plugin's settings (`POST /api/plugins/{name}/settings`), its switches (`.../enabled`, `.../hidden`,
   `/api/machines/{name}/enabled`), its setup, its install and its packages' update (`.../setup`, `.../job`), a job's
   Cancel (`.../job/cancel`), its login terminal (opened, read, typed into, closed) and a change in the Databases
-  section (`POST /api/databases/instances`, all but `test`). Each is refused (401) when the login says you are not
-  there, before it is read any further, and answered as before when it says you are or when the platform holds no
-  login. Before, any program on this PC sent them with two headers: a shell in a WSL distribution, a cloud plugin's
-  Dynamic DNS hosts set. It is the same speed bump, and the same proof takes its place.
+  section (`POST /api/databases/instances`, all but `test`). Each is refused (401) unless the login shows you there,
+  before it is read any further, and answered as before when it does. Before, any program on this PC sent them with
+  two headers: a shell in a WSL distribution, a cloud plugin's Dynamic DNS hosts set. It is the same speed bump, and
+  the same proof takes its place.
 - A plugin whose words cannot be read is asked nothing by name. A hook a plugin answers and declares for no one is its
   page's alone, as if `PAGE_ONLY_HOOKS` named it (0.42.0, closed by default): over HTTP the login is asked for every
   hook but a read the plugin declares (`READ_HOOKS`, a tab of its own).
 - A read is answered whoever asks, and its asker says who did (0.42.2): the page (`asking.asker()` is `"page"`) when
-  the login shows a person there, or when the platform holds no login; no one for a program's request, a browser not
-  signed in, a login that could not be made. So for a plugin's status as its page draws it (`GET
+  the login shows a person there; no one for a program's request, a browser not signed in, a platform that holds no
+  login. So for a plugin's status as its page draws it (`GET
   /api/machines/{name}`, `/api/machines`, `/api/status`), its check, the instances, the AI assistants and the
   Databases section, and for a read asked by name (`POST .../ask`: a tab's hook, its status). Before, a status was
   read naming no one for the page and a program alike, and a read asked by name was handed over as the page for every
@@ -208,12 +209,16 @@ one otherwise.
   by (`present`, `valid`, `applies`, `why`) it says to everyone, since the platform attaches and lets go by the last
   status read. `GET /api/overview` and a job's lines ask no plugin. The same speed bump as above: a session is not a
   proof.
-- A platform that should hold its login and does not (liminal-login could not be imported, its store could not be
-  opened) shows no one (0.42.2): whatever a person alone asks is refused (401), in words that say why and what puts
-  it right; a read is answered, naming no one. Started with `LIMINAL_PLATFORM_LOGIN_URL=none` it holds no login, and
-  asks as before.
+- A platform that holds no login shows no one (0.42.2): one that should hold it and does not (liminal-login could
+  not be imported, its store could not be opened), and one you started with its login turned off
+  (`LIMINAL_PLATFORM_LOGIN_URL=none`). With no login there is no person to show, so whatever a person alone asks is
+  refused (401), in words that say why and what puts it right: the error that kept the login from being made, or the
+  variable that turned it off and that the platform is started again without it. A read is answered, naming no one,
+  and the page is served as before, with no sign-in. Until 0.42.2 such a platform answered everything, for any
+  program on the machine. Once the platform stops, the stop is what is said (503), as before.
 - With a liminal-libs before 1.66.0 the platform reads the two words from the plugin itself and holds them the same;
-  there is no proof to ask, and no asker is handed to a plugin's hook.
+  there is no proof to ask there, so no one is shown and what a person alone asks is refused (the platform needs
+  1.103.0, which has it); no asker is handed to a plugin's hook.
 
 Each machine plugin's and AI assistant's status carries its External API (`pluginApi`, `apis`, `apiFacts`) and its
 Internal API (`internal`; `null`, with `internalError` in words, when the library could not read it). Beside these,

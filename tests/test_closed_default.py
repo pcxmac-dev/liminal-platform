@@ -122,9 +122,9 @@ def test_over_http_an_undeclared_hook_waits_for_the_logins_word_that_you_are_the
         assert _api(app, "POST", "/api/machines/old/ask", {"hook": "apply", "args": ["x"]}) == (
             200, {"answer": {"said": "x applied", "ok": True}})
         assert _api(app, "POST", "/api/machines/old/ask", {"hook": "view", "args": []}) == (200, {"answer": {"rows": []}})
-        app.present = lambda handler: None  # a platform that holds no login asks as before
-        assert _api(app, "POST", "/api/machines/old/ask", {"hook": "apply", "args": ["y"]})[0] == 200
-        assert old.asked == [("apply", "page"), ("view", "page"), ("apply", "page")]
+        app.present = lambda handler: None  # 0.42.2: a platform that holds no login shows no one either
+        assert _api(app, "POST", "/api/machines/old/ask", {"hook": "apply", "args": ["y"]})[0] == 401
+        assert old.asked == [("apply", "page"), ("view", "page")]
         assert {"apply", "view", "look", "lend"} <= set(PlatformApp.asks(old))  # its page is offered them all
     finally:
         app.stop()

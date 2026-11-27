@@ -82,12 +82,15 @@ NEEDS_PATH = "/api/needs"  # the frame's route (liminal-libs 1.103.0), the platf
 
 PORT = 8775
 # 0.42.2: how a refusal ends when no one is shown to be at the platform's page (PlatformApp._not_shown): not signed in;
-# and, with a library before 1.111.0 (which has no words for it), a login the platform should hold and does not
+# and, with a library before 1.111.0 (which has no words for them), a login the platform should hold and does not, and
+# one you turned off by its variable (LOGIN_OFF: which variable, its word, and how the login is turned on)
 NOT_SHOWN = "the platform's login does not show that you are there: sign in on the platform's page, then ask again."
 LOGIN_UNHELD = ("the platform holds no login here though it was started with one (it could not be made, and the "
                 "platform's log says why; or the platform is ending), so no one can be shown to be there. Put that "
-                "right and start the platform again, or set LIMINAL_PLATFORM_LOGIN_URL to none to run it with no "
-                "sign-in.")
+                "right and start the platform again.")
+LOGIN_OFF = ("the platform's login is turned off here ({variable} says {word!r}), so no one can be shown to be there, "
+             "and nothing that is a person's at its page alone is answered. To turn it on, start the platform again "
+             "without {variable}, then sign in on its page.")
 NOT_ASKED = ("setup", "settings", "scan", "run")  # a machine's hooks the page asks through its own routes, or not at all
 READS = ("present", "status", "view", "charts", "instances", "wanted", "services", "startups", "processes",
          "serving", "world_layer")  # asks not logged
@@ -912,13 +915,15 @@ class PlatformApp(Platform):
         "and its page is never offered it.",
         "A hook its PAGE_ONLY_HOOKS names is asked only from its page: a plugin's ask of it is refused (403); over "
         "HTTP it is asked when the login says you are there (App.present: today, a browser signed in to the "
-        "platform), else refused (401), or when the platform holds no login. The page is its asker, in a job too.",
+        "platform), else refused (401): so too by a platform whose login is turned off, which shows no one. The page "
+        "is its asker, in a job too.",
         "Closed by default (0.42.0, liminal-libs 1.107.0): a hook a plugin answers and declares for no one (no "
         "READ_HOOKS, SERVICE_HOOKS, PLUGIN_ONLY_HOOKS, PAGE_ONLY_HOOKS, tab or RPC_HOOK names it) is its page's alone, "
         "as if PAGE_ONLY_HOOKS named it. Over HTTP every hook but a declared read waits for the login's word.",
         "A read over HTTP is answered whoever asks, and its asker says who did (0.42.2): the page (asking.asker() is "
-        "\"page\") when the login shows a person there, or the platform holds no login; no one for a program or a "
-        "browser not signed in. So for its status and what else its page draws by GET, and for a read asked by name.",
+        "\"page\") when the login shows a person there; no one for a program, a browser not signed in, or a "
+        "platform that holds no login. So for its status and what else its page draws by GET, and for a read asked "
+        "by name.",
         "The Databases section (0.36.0) is liminal-libs' platform core: its plugins attached with the platform's login, "
         "their instances' forms answered by GET /api/databases/plugins and POST /api/databases/instances, a change "
         "only once confirmed. The platform is the one writer of instance settings, and serves the section as the "
@@ -1957,9 +1962,9 @@ class PlatformApp(Platform):
         """An ask of one of a plugin's hooks over HTTP (0.34.0): POST /api/machines/{name}/ask, and /job for one of its
         JOB_HOOKS. Its asker is the page (PAGE), for the hook and for a job's own thread (Setup), never a plugin. A hook
         the plugin says only another plugin asks (PLUGIN_ONLY_HOOKS) is refused (403). One it says only its page asks
-        (PAGE_ONLY_HOOKS) is refused (401) when the login says the person at this browser is not shown to be there
-        (App.present False: today, a browser not signed in to the platform), and asked when it says they are, or when
-        the platform holds no login (None).
+        (PAGE_ONLY_HOOKS) is refused (401) when the login does not show the person at this browser to be there
+        (today, a browser not signed in to the platform), and asked when it says they are. 0.42.2: with no login
+        there is no person to show, so a platform whose login you turned off refuses it too (_present).
 
         0.42.0, closed by default (liminal-libs 1.107.0; the user, 2026-11-26: "Yes, closed by default"): the login is
         asked for every hook but one the plugin declares a read (person_alone): a hook it declares for no one is its
@@ -1967,20 +1972,21 @@ class PlatformApp(Platform):
         here by name. A read it declares (READ_HOOKS, a tab) is never refused for the login's word.
 
         0.42.2: a read is answered whoever asks, and its asker says who did. It is the page (PAGE) when the login
-        shows a person there, or the platform holds no login; no one when the login does not show them (a program's
-        request, a browser not signed in, a login that could not be made), where until now every POST was handed over
-        as the page. So a plugin tells its own page's read (a tab, its status asked by name) from any program's, as it
-        does its status drawn by GET (_drawing). The login is shown every ask once, to say so; a refusal for a person
-        not shown ends with why no one is (_not_shown)."""
+        shows a person there; no one otherwise (a program's request, a browser not signed in, a login that could not
+        be made or that you turned off), where until now every POST was handed over as the page. So a plugin tells its
+        own page's read (a tab, its status asked by name) from any program's, as it does its status drawn by GET
+        (_drawing). The login is shown every ask once, to say so; a refusal for a person not shown ends with why no
+        one is (_not_shown)."""
         words = refusal(m, hook, PAGE)
         if words:
             raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
         shown = self._present(handler)
-        if shown is False and person_alone(m, hook):
+        if not shown and person_alone(m, hook):
+            self._stopped_shows_no_one()
             title = str(getattr(m, "title", "") or m.name)
             words = f"{title}'s {hook} is asked only from its page, and {self._not_shown()}"
             raise HookRefused(HTTPStatus.UNAUTHORIZED, words, words)
-        with _asked_by(PAGE if shown is not False else None):
+        with _asked_by(PAGE if shown else None):
             yield
 
     def _at_the_page(self, handler, what: str) -> None:
@@ -1988,35 +1994,39 @@ class PlatformApp(Platform):
         settings, its switches, its setup or its packages' update, a job's Cancel, a terminal opened, read, typed into
         or closed, a change in the Databases section. None asks a hook by name, so no plugin's PAGE_ONLY_HOOKS reaches
         them: the platform asks its login itself, as _from_page does for a hook only the page asks. Refused (401) when
-        the login says the person at this browser is not shown to be there (App.present False: today, a browser not
-        signed in to the platform); answered when it says they are, or when the platform holds no login (None), as
-        before. Asked before the request is read any further, so nothing is looked up, changed or logged for a refusal.
-        `what`: the route in words, the refusal's first ("A plugin's settings are kept"). 0.42.2: refused too by a
-        platform that inherits its login and holds none (_present), in words that say why (_not_shown)."""
-        if self._present(handler) is False:
+        the login does not show the person at this browser to be there (today, a browser not signed in to the
+        platform); answered when it says they are. Asked before the request is read any further, so nothing is looked
+        up, changed or logged for a refusal. `what`: the route in words, the refusal's first ("A plugin's settings are
+        kept"). 0.42.2: refused too by a platform that holds no login (it could not be made, or you turned it off:
+        _present), in words that say why and what puts it right (_not_shown)."""
+        if not self._present(handler):
+            self._stopped_shows_no_one()
             raise Refused(HTTPStatus.UNAUTHORIZED, f"{what} only from the platform's page, and {self._not_shown()}")
 
-    def _present(self, handler) -> bool | None:
-        """Whether the person at the browser of `handler` is shown to be there (liminal-libs 1.66.0's App.present: the
-        login's own proof when it offers one, else a browser signed in to it; None when the platform holds no login).
-        None with an older library, which has no such word; False when the frame cannot say.
+    def _stopped_shows_no_one(self) -> None:
+        """Once the platform stops it holds no login any more (its login ends with it), so no one is shown to be
+        there: what a person alone asks is then refused as what it is, the stop (503, STOPPING: nothing new until it
+        starts again), not as a sign-in that is missing (401). A platform that runs passes. (The flag is read as
+        it is: no lock is taken here, under whatever its caller holds.)"""
+        if self._stopping:
+            raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, STOPPING)
 
-        0.42.2 (the review of 0.42.x, P2): None is "no login" only for a platform that inherits none (started with
-        LIMINAL_PLATFORM_LOGIN_URL none). One that inherits its login and holds none (liminal-login could not be
-        imported, its store could not be opened; or the platform is ending) shows no one: False, whatever the library
-        answers. A library before 1.111.0 answered None there, which every gate here read as "no login": each hook a
-        person alone asks, each of the page's own routes and a login terminal were open to any program on the
-        machine for as long as the platform ran."""
-        present = getattr(App, "present", None)
-        if not callable(present):
-            return None
+    def _present(self, handler) -> bool:
+        """Whether the person at the browser of `handler` is shown to be there: True only when the platform's login
+        says so (liminal-libs' App.present: the login's own proof when it offers one, else a browser signed in to
+        it). False for everyone else, and whenever the frame cannot say.
+
+        0.42.2 (the review of 0.42.x, P2; then the user, 2026-11-27, of a platform started with its login turned off:
+        "Refuse page-only asks"): a library before 1.111.0 answered None for a platform that held no login, whether
+        liminal-login could not be imported, its store could not be opened, or you had turned it off
+        (LIMINAL_PLATFORM_LOGIN_URL none), and every gate here read None as "no login" and opened: each hook a person
+        alone asks, each of the page's own routes and a login terminal answered any program on the machine. With no
+        login there is no person to show, so None is no one too, whatever the library answers; what a person alone
+        asks is refused, and a read is answered naming no one."""
         try:
-            said = self.present(handler)
-        except Exception:  # noqa: BLE001 - a proof that fails proves nothing
+            return self.present(handler) is True
+        except Exception:  # noqa: BLE001 - a proof that fails, or a frame without the word, proves nothing
             return False
-        if said is None:
-            return False if self._login_unheld() else None
-        return said is True
 
     def _login_unheld(self) -> bool:
         """Whether the platform inherits its login and holds none (0.42.2): it could not be made here (liminal-login
@@ -2027,12 +2037,22 @@ class PlatformApp(Platform):
         except Exception:  # noqa: BLE001 - closed
             return True
 
+    def _login_off(self) -> tuple[str, str] | None:
+        """The variable that turns the platform's login off here and its word ("none" or "off"), None when none does:
+        read as the frame reads it (App.inherits_login), for the words of a library before 1.111.0."""
+        for variable in (self.LOGIN_VAR, self.LOGIN_URL_VAR):
+            word = (os.environ.get(variable) or "").strip() if variable else ""
+            if word.lower() in ("none", "off"):
+                return variable, word
+        return None
+
     def _not_shown(self) -> str:
         """How a refusal ends when no one is shown to be at the platform's page (0.42.2): its login does not show
-        that you are there (NOT_SHOWN: sign in, then ask again); or, for a platform that inherits its login and holds
-        none, why it holds none and what puts that right, since no sign-in answers it then: liminal-libs 1.111.0's own
-        words (App.login_problem: the error that kept the login from being made, or that the platform is ending), with
-        an older library the platform's (LOGIN_UNHELD)."""
+        that you are there (NOT_SHOWN: sign in, then ask again); or, for a platform that holds no login, why it holds
+        none and what puts that right, since no sign-in answers it then: liminal-libs 1.111.0's own words
+        (App.login_problem: the variable that turned it off and how it is turned on, the error that kept the login
+        from being made, or that the platform is ending), with an older library the platform's (LOGIN_OFF,
+        LOGIN_UNHELD)."""
         problem = getattr(self, "login_problem", None)
         try:
             said = str(problem() or "") if callable(problem) else ""
@@ -2040,19 +2060,21 @@ class PlatformApp(Platform):
             said = ""
         if said:  # the library says "its login ...", of this app
             return "the platform's" + said[len("its"):] if said.startswith("its ") else said
+        off = self._login_off()
+        if off is not None:
+            return LOGIN_OFF.format(variable=off[0], word=off[1])
         return LOGIN_UNHELD if self._login_unheld() else NOT_SHOWN
 
     def _drawing(self, handler):
         """The asker of a read the page draws from, for its block (0.42.2): GET /api/machines/{name}, its /check, GET
         /api/machines, /api/status, /api/assistants, /api/instances and /api/databases/plugins. The page (PAGE) when
-        the platform's login shows the person at this browser to be there, or the platform holds no login (as a hook
-        asked by name is then: _from_page); no one when the login does not show them: a program's request, a browser
-        not signed in, a login that could not be made (_present False). The read is answered either way and nothing
-        is refused here. Only its asker differs: until now a status was read naming no one for the page and for a
-        program alike, so a plugin could not tell its own page's draw from any program's GET, and what is a person's
-        in it was anyone's. The asker before is put back after the block. Nothing with a library that hands no asker
-        over."""
-        return _asked_by(PAGE if self._present(handler) is not False else None)
+        the platform's login shows the person at this browser to be there; no one otherwise: a program's request, a
+        browser not signed in, a login that could not be made or that you turned off (_present). The read is answered
+        either way and nothing is refused here. Only its asker differs: until now a status was read naming no one for
+        the page and for a program alike, so a plugin could not tell its own page's draw from any program's GET, and
+        what is a person's in it was anyone's. The asker before is put back after the block. Nothing with a library
+        that hands no asker over."""
+        return _asked_by(PAGE if self._present(handler) else None)
 
     def rpc(self, handler, name: str, method: str, body) -> tuple:
         """One request of an agent, handed whole to a plugin (0.34.0; the user, 2026-11-18: "basically a protocol

@@ -10,9 +10,11 @@ off.
 
 Each is refused (401) when the login says the person at the browser is not shown to be there (App.present False),
 before the request is read any further: nothing is looked up, changed, started, typed or logged. Each is answered as
-before when the login says they are, or when the platform holds no login (None). The reads beside them are answered as
-before, whoever asks (0.42.2: the two that reach the plugin show the login the request, only to name their asker:
-test_page_draws.py). The plugin here says neither word: the routes are the page's whatever a plugin says.
+before when the login says they are. 0.42.2: a platform that holds no login shows no one, so each is refused there
+too, in words that say why (test_login_unmade.py); this suite's platforms hold a stand-in login that shows a person
+(conftest's person). The reads beside them are answered as before, whoever asks (0.42.2: the two that reach the plugin
+show the login the request, only to name their asker: test_page_draws.py). The plugin here says neither word: the
+routes are the page's whatever a plugin says.
 
 A stand-in plugin, a stand-in shell and a login kept in a dict; the app asked directly, as its server asks it: nothing
 is served, no port is opened, no process is started (conftest's no_outside fails a test that does). Each job's thread
@@ -37,7 +39,7 @@ PROVES = callable(getattr(App, "present", None))  # liminal-libs 1.66.0: the log
 REQUEST = object()  # the request as the server hands it over: what the login is shown
 WORDS = (" only from the platform's page, and the platform's login does not show that you are there: sign in on the "
          "platform's page, then ask again.")
-SAID = "refused (401) when the login says you are not at the page"  # what routes.py says of each
+SAID = "refused (401) unless the login shows you at the page"  # what routes.py says of each
 CHANGES = ("new", "connect", "share", "port", "credentials", "forget")  # the Databases section's (databases.CHANGES)
 
 
@@ -188,12 +190,12 @@ def test_each_is_refused_when_the_login_says_you_are_not_there_and_nothing_is_do
         app.stop()
 
 
-@pytest.mark.parametrize("there", [True, None], ids=["the login says you are there", "the platform holds no login"])
-def test_each_is_answered_as_before_when_you_are_there_or_the_platform_holds_no_login(there):
+@pytest.mark.parametrize("there", [True, None], ids=["the login says you are there", "the stand-in login shows you"])
+def test_each_is_answered_as_before_when_the_login_shows_you_there(there):
     app, distro, kept, shells, lines = _platform()
     asked: list = []
     app.instances_asked = lambda body: asked.append(body["action"]) or {"ok": True}
-    if there is not None:  # else the tests' platform, which holds no login (LIMINAL_PLATFORM_LOGIN_URL none): None
+    if there is not None:  # else the tests' platform as it is: its stand-in login is asked, and shows a person
         app.present = lambda handler: there
     try:
         hosts = {"values": {"DISTRO_DDNS_HOSTS": "new.example.com"}}

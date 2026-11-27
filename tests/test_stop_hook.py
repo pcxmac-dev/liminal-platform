@@ -294,7 +294,7 @@ def test_once_it_stops_nothing_new_is_begun_until_it_starts_again(monkeypatch):
         app.ask("starter", "start", ["default"])  # a plugin asking another through the platform, likewise
     assert not starter.inside.is_set() and not puller.inside.is_set() and events == ["told", "told"]
     assert _api(app, "GET", "/api/machines/starter")[0] == 200  # a read of its state is no ask: answered
-    monkeypatch.setattr(App, "start", lambda self, port=None, open_browser=False: "its page")  # nothing is served
+    monkeypatch.setattr(App, "start", _a_new_life)  # nothing is served; its login is made again, as a start does
     assert app.start(0) == "its page"
     starter.go.set()
     assert _start(app) == (200, {"answer": {"said": "default started", "ok": True}})
