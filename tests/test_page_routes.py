@@ -11,8 +11,8 @@ off.
 Each is refused (401) when the login says the person at the browser is not shown to be there (App.present False),
 before the request is read any further: nothing is looked up, changed, started, typed or logged. Each is answered as
 before when the login says they are, or when the platform holds no login (None). The reads beside them are answered as
-before, and the login is asked nothing for them. The plugin here says neither word: the routes are the page's whatever
-a plugin says.
+before, whoever asks (0.42.2: the two that reach the plugin show the login the request, only to name their asker:
+test_page_draws.py). The plugin here says neither word: the routes are the page's whatever a plugin says.
 
 A stand-in plugin, a stand-in shell and a login kept in a dict; the app asked directly, as its server asks it: nothing
 is served, no port is opened, no process is started (conftest's no_outside fails a test that does). Each job's thread
@@ -226,7 +226,7 @@ def test_each_is_answered_as_before_when_you_are_there_or_the_platform_holds_no_
         app.stop()
 
 
-def test_the_reads_beside_them_are_answered_as_before_and_the_login_is_asked_nothing():
+def test_the_reads_beside_them_are_answered_whoever_asks():
     app, distro, kept, shells, lines = _platform()
     asked, seen = [], []
     app.present = lambda handler: seen.append(handler) or False
@@ -239,7 +239,9 @@ def test_the_reads_beside_them_are_answered_as_before_and_the_login_is_asked_not
         test = {"plugin": "duck", "action": "test", "name": "main"}
         assert _answer(app, "POST", "/api/databases/instances", test)[0] == 200
         assert asked == ["test"]  # an instance's test is a read: passed on to the section
-        assert seen == []  # the login was asked nothing for any of them
+        # none refused. 0.42.2: the login is shown the two that reach the plugin (its status drawn, its status asked by
+        # name), only to say who asks it; a job's lines and an instance's test ask it nothing
+        assert seen == [REQUEST, REQUEST]
     finally:
         app.stop()
 

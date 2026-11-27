@@ -4,7 +4,8 @@ hook as its page, and asked its login only for a hook the plugin named in PAGE_O
 and declares for no one is its page's alone, as if that word named it: refused to another plugin (403), and over HTTP
 asked only when the login says a person is there (401 otherwise). Over HTTP the login is asked for every hook but one
 the plugin declares a read (its READ_HOOKS, a tab of its own): a service other plugins ask, asked here by name, is a
-person's too. A plugin written before the words keeps its page, which asks as the page.
+person's too. A plugin written before the words keeps its page, which asks as the page. 0.42.2: a read is never
+refused for the login's word, which only says who asks it: the page, or no one (test_page_draws.py).
 
 Stand-in plugins; the app asked directly, as its server asks it: nothing is served, no port is opened, no process is
 started (conftest's no_outside fails a test that does)."""
@@ -130,7 +131,7 @@ def test_over_http_an_undeclared_hook_waits_for_the_logins_word_that_you_are_the
 
 
 @needs_closed
-def test_a_read_it_declares_is_asked_without_the_login_and_a_service_asked_by_name_is_a_persons():
+def test_a_read_it_declares_is_never_refused_for_the_login_and_a_service_asked_by_name_is_a_persons():
     old = Old()
     app = _app(old)
     seen: list = []
@@ -138,10 +139,10 @@ def test_a_read_it_declares_is_asked_without_the_login_and_a_service_asked_by_na
     try:
         assert _api(app, "POST", "/api/machines/old/ask", {"hook": "look", "args": []}) == (200, {"answer": {"seen": True}})
         assert _api(app, "POST", "/api/machines/old/ask", {"hook": "status", "args": []})[0] == 200
-        assert seen == []  # reads: the login is asked nothing
+        assert len(seen) == 2  # reads: answered whoever asks (0.42.2: the login shown each, only to name its asker)
         status, said = _api(app, "POST", "/api/machines/old/ask", {"hook": "lend", "args": ["x"]})
         assert status == 401 and said["words"].startswith("An old plugin's lend is asked only from its page")
-        assert len(seen) == 1 and old.asked == [("look", "page")]
+        assert len(seen) == 3 and old.asked == [("look", None)]  # the read asked as no one: no person is shown
         assert (person_alone(old, "look"), person_alone(old, "status"), person_alone(old, "lend"),
                 person_alone(old, "apply"), person_alone(old, "view")) == (False, False, True, True, True)
     finally:

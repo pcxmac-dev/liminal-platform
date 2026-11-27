@@ -916,6 +916,9 @@ class PlatformApp(Platform):
         "Closed by default (0.42.0, liminal-libs 1.107.0): a hook a plugin answers and declares for no one (no "
         "READ_HOOKS, SERVICE_HOOKS, PLUGIN_ONLY_HOOKS, PAGE_ONLY_HOOKS, tab or RPC_HOOK names it) is its page's alone, "
         "as if PAGE_ONLY_HOOKS named it. Over HTTP every hook but a declared read waits for the login's word.",
+        "A read over HTTP is answered whoever asks, and its asker says who did (0.42.2): the page (asking.asker() is "
+        "\"page\") when the login shows a person there, or the platform holds no login; no one for a program or a "
+        "browser not signed in. So for its status and what else its page draws by GET, and for a read asked by name.",
         "The Databases section (0.36.0) is liminal-libs' platform core: its plugins attached with the platform's login, "
         "their instances' forms answered by GET /api/databases/plugins and POST /api/databases/instances, a change "
         "only once confirmed. The platform is the one writer of instance settings, and serves the section as the "
@@ -1142,10 +1145,12 @@ class PlatformApp(Platform):
         plan's S13, M15): one not active is let go only once no job of it runs and nothing it started is in this
         process's ledger (lifecycle.mine), at the first status read after both have ended, since a detach ends what it
         started; and never while `held` (its needs unmet by the internet alone: the user's answer 19, "Held"). The
-        switch (set_enabled) and the platform's stop let go at once, as before."""
+        switch (set_enabled) and the platform's stop let go at once, as before. 0.42.2: attached and let go as no one
+        (asking.asker() is None in its attach and its detach), also when the status that settled it was read for its
+        page (_drawing): the lifecycle is the platform's own act, never the page's ask."""
         if not self._attaching:
             return
-        with self._settling:
+        with self._settling, _asked_by(None):
             attached = self.plugin(p.name) is not None
             if active and not attached and getattr(p, "app", None) is None:
                 self.attach(p)
@@ -1959,16 +1964,23 @@ class PlatformApp(Platform):
         0.42.0, closed by default (liminal-libs 1.107.0; the user, 2026-11-26: "Yes, closed by default"): the login is
         asked for every hook but one the plugin declares a read (person_alone): a hook it declares for no one is its
         page's alone as if PAGE_ONLY_HOOKS named it, and a service other plugins ask is a person's when it is asked
-        here by name. A read it declares (READ_HOOKS, a tab) is asked as before, the login asked nothing. 0.42.2: a
-        refusal for a person not shown ends with why no one is (_not_shown)."""
+        here by name. A read it declares (READ_HOOKS, a tab) is never refused for the login's word.
+
+        0.42.2: a read is answered whoever asks, and its asker says who did. It is the page (PAGE) when the login
+        shows a person there, or the platform holds no login; no one when the login does not show them (a program's
+        request, a browser not signed in, a login that could not be made), where until now every POST was handed over
+        as the page. So a plugin tells its own page's read (a tab, its status asked by name) from any program's, as it
+        does its status drawn by GET (_drawing). The login is shown every ask once, to say so; a refusal for a person
+        not shown ends with why no one is (_not_shown)."""
         words = refusal(m, hook, PAGE)
         if words:
             raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
-        if person_alone(m, hook) and self._present(handler) is False:
+        shown = self._present(handler)
+        if shown is False and person_alone(m, hook):
             title = str(getattr(m, "title", "") or m.name)
             words = f"{title}'s {hook} is asked only from its page, and {self._not_shown()}"
             raise HookRefused(HTTPStatus.UNAUTHORIZED, words, words)
-        with _asked_by(PAGE):
+        with _asked_by(PAGE if shown is not False else None):
             yield
 
     def _at_the_page(self, handler, what: str) -> None:
@@ -2029,6 +2041,18 @@ class PlatformApp(Platform):
         if said:  # the library says "its login ...", of this app
             return "the platform's" + said[len("its"):] if said.startswith("its ") else said
         return LOGIN_UNHELD if self._login_unheld() else NOT_SHOWN
+
+    def _drawing(self, handler):
+        """The asker of a read the page draws from, for its block (0.42.2): GET /api/machines/{name}, its /check, GET
+        /api/machines, /api/status, /api/assistants, /api/instances and /api/databases/plugins. The page (PAGE) when
+        the platform's login shows the person at this browser to be there, or the platform holds no login (as a hook
+        asked by name is then: _from_page); no one when the login does not show them: a program's request, a browser
+        not signed in, a login that could not be made (_present False). The read is answered either way and nothing
+        is refused here. Only its asker differs: until now a status was read naming no one for the page and for a
+        program alike, so a plugin could not tell its own page's draw from any program's GET, and what is a person's
+        in it was anyone's. The asker before is put back after the block. Nothing with a library that hands no asker
+        over."""
+        return _asked_by(PAGE if self._present(handler) is not False else None)
 
     def rpc(self, handler, name: str, method: str, body) -> tuple:
         """One request of an agent, handed whole to a plugin (0.34.0; the user, 2026-11-18: "basically a protocol
@@ -2406,20 +2430,27 @@ class PlatformApp(Platform):
     def api(self, handler, method: str, path: str, query: dict, body: dict | None):
         body = body or {}
         self._recall_internet(handler, method, path)  # 0.40.0: GET /api/needs (the frame's) brings the switch back once
+        # 0.42.2: a read that reaches a plugin for the page's draw is asked as the page only when the login shows a
+        # person there, as no one otherwise (_drawing); answered either way
         if method == "GET" and path == "/api/status":
-            return 200, self.status()
+            with self._drawing(handler):
+                return 200, self.status()
         if method == "GET" and path == "/api/overview":  # 0.21.0: at once, no plugin asked; then each part on its own
             return 200, self.overview()
         if method == "GET" and path == "/api/assistants":
-            return 200, {"assistants": self.assistants()}
+            with self._drawing(handler):
+                return 200, {"assistants": self.assistants()}
         if method == "GET" and path == "/api/docker":
             return 200, docker_mod.Docker(env={}).describe()
         if method == "GET" and path == "/api/machines":
-            return 200, {"machines": [self.machine_status(m) for m in self.machines().values()]}
+            with self._drawing(handler):
+                return 200, {"machines": [self.machine_status(m) for m in self.machines().values()]}
         if method == "GET" and path == "/api/instances":
-            return 200, {"instances": self.instances()}
+            with self._drawing(handler):
+                return 200, {"instances": self.instances()}
         if method == "GET" and path == "/api/databases/plugins":  # 0.36.0: the Databases section (the library's)
-            return 200, self.databases_overview()
+            with self._drawing(handler):
+                return 200, self.databases_overview()
         if method == "POST" and path == "/api/databases/instances":
             if db_section.text_of(body, "action") in db_section.CHANGES:  # 0.39.1: a change is the page's own
                 self._at_the_page(handler, "A database's instance is changed")
@@ -2450,7 +2481,8 @@ class PlatformApp(Platform):
             name, _, action = rest.partition("/")
             m = self.machine(name)
             if method == "GET" and not action:
-                return 200, self.machine_status(m)
+                with self._drawing(handler):  # 0.42.2: its status as its page draws it, told from a program's read
+                    return 200, self.machine_status(m)
             if method == "GET" and action in ("setup", "job"):
                 with self._lock:
                     setup = self._setups.get(name)
@@ -2460,7 +2492,8 @@ class PlatformApp(Platform):
                 return 200, (setup.describe(since=since) if setup else {"machine": name, "running": False, "lines": [], "done": None,
                                                                        "text": "", "from": 0, "offset": 0})
             if method == "GET" and action == "check":
-                return 200, self.check(name)
+                with self._drawing(handler):
+                    return 200, self.check(name)
             if method == "POST" and action == "job/cancel":  # 0.31.0: the job under way asked to stop (its Cancel)
                 self._at_the_page(handler, "A job is asked to stop")
                 started = body.get("startedAt")  # the job meant, as the page was told it (none: the one under way)

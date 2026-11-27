@@ -6,7 +6,8 @@ ask that failed. Over HTTP (POST /api/machines/{name}/ask, and /job for one of i
 login says the person at the browser is there (App.present True) or when the platform holds no login (None), and
 refused (401) when it says they are not (False). The page is then its asker, for the hook and inside the job's own
 thread. A thread that was handed no asker is refused it, and so is every hook of a plugin whose words cannot be read. A
-plugin that says neither word is asked as before, and the login is asked nothing for it.
+plugin that says neither word is asked as before. 0.42.2: a read is never refused for the login's word; the login is
+shown it only to say who asks it, the page or no one (test_page_draws.py).
 
 Stand-in plugins; the app asked directly, as its server asks it: nothing is served, no port is opened, no process is
 started (conftest's no_outside fails a test that does). Each thread is joined; none is left to luck."""
@@ -33,6 +34,7 @@ except ImportError:  # an older library hands no one over: the platform's gates 
 
 UNSAID = "no asker handed over here"
 PAGE = asking.PAGE if asking is not None else UNSAID  # who a hook sees asking when the page asks it
+NO_ONE = None if asking is not None else UNSAID  # and when no one is named
 PROVES = callable(getattr(App, "present", None))  # liminal-libs 1.66.0: the login says whether you are there
 
 
@@ -188,17 +190,24 @@ def test_over_http_it_is_asked_when_the_login_says_you_are_there_or_there_is_no_
         app.stop()
 
 
-def test_the_login_is_asked_nothing_for_a_hook_in_neither_word_nor_for_a_plugin_that_says_neither():
+def test_a_hook_in_neither_word_and_a_plugin_that_says_neither_are_never_refused_for_the_logins_word():
+    """A read it declares, and a plugin that says neither word: answered whoever asks. 0.42.2: the login is shown the
+    ask all the same, only to say who asks it: no one here, the page for a person it shows (test_page_draws.py).
+    Until then every such POST was handed over as the page, the login asked nothing."""
     decider, box = Decider(), Box()
     app = _apps(decider, box)
     seen: list = []
     app.present = lambda handler: seen.append(handler) or False
+    main = threading.current_thread().name
     try:
         assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "look", "args": []}) == (
             200, {"answer": {"seen": True}})
         assert _api(app, "POST", "/api/machines/box/ask", {"hook": "status", "args": []})[0] == 200
-        assert seen == []  # asked as before: the login is not asked
-        assert decider.asked == [("look", PAGE, threading.current_thread().name)]
+        assert len(seen) == 2  # shown each ask once; neither refused for its word
+        assert decider.asked == [("look", NO_ONE, main)]  # no person is shown: asked as no one
+        app.present = lambda handler: True
+        assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "look", "args": []})[0] == 200
+        assert decider.asked[1:] == [("look", PAGE, main)]  # a person shown: their page asks
         assert "decide" in PlatformApp.asks(decider) and "approve" in PlatformApp.asks(decider)  # its page asks them
     finally:
         app.stop()

@@ -7,8 +7,8 @@ line in its log.
 Now None is "no login" only for a platform started with none (LIMINAL_PLATFORM_LOGIN_URL none, as this suite's own
 platforms are). One that should hold its login and does not refuses (401) whatever a person alone asks, in words that
 say why and what puts it right, whichever library it runs on: liminal-libs 1.111.0 answers False there itself and has
-the words (App.login_problem); with an older one the platform closes and says it in its own. A read is still answered.
-The Databases section's node, which any program of this user reaches, makes a change only where the
+the words (App.login_problem); with an older one the platform closes and says it in its own. A read is still answered,
+naming no one. The Databases section's node, which any program of this user reaches, makes a change only where the
 platform's own route would (liminal-libs 1.111.0's DatabasesHillock).
 
 Stand-in plugins, a login that cannot be made and one kept in a class; the app asked directly, as its server asks it:
@@ -141,12 +141,12 @@ def test_a_platform_whose_login_could_not_be_made_answers_nothing_that_is_a_pers
         lines.clear()
         assert _closed(app, distro, plugin, kept, shells, UNMADE) == []
         assert lines == [] and app.tried == 1  # nothing logged for a refusal; the login tried once, not at each ask
-        # a read is answered all the same: its status as GET draws it, and a read asked by name
+        # a read is answered all the same, naming no one: its status as GET draws it, and a read asked by name
         status, drawn = _answer(app, "GET", "/api/machines/kept")
         assert status == 200 and drawn["state"] == "active"
         assert _answer(app, "POST", "/api/machines/kept/ask", {"hook": "look", "args": []}) == (
             200, {"answer": {"seen": True}})
-        assert [what for what, _ in plugin.asked] == ["status", "look"]
+        assert plugin.asked == [("status", None), ("look", None)]
         # its page is served as it was (the library's: no sign-in to show for a login that could not be made)
         assert app.signed_in(REQUEST) is None and app.page(REQUEST) == app.INDEX
     finally:
@@ -166,7 +166,7 @@ def test_on_a_library_that_answers_none_for_it_the_platform_closes_all_the_same(
         assert "LIMINAL_PLATFORM_LOGIN_URL to none" in LOGIN_UNHELD and "no one can be shown to be there" in LOGIN_UNHELD
         assert _closed(app, distro, plugin, kept, shells, LOGIN_UNHELD) == []
         assert _answer(app, "POST", "/api/machines/kept/ask", {"hook": "look", "args": []})[0] == 200
-        assert [what for what, _ in plugin.asked] == ["look"]
+        assert plugin.asked == [("look", None)]
     finally:
         app.stop()
 
