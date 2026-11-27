@@ -1739,6 +1739,7 @@
   // a job's terminal panel: what an install or an update prints, as it comes (the user: "after the install is run a
   // terminal pops up in the plugin and shows the install progress")
   function jobState(j) {
+    if (j.unread) return 'not followed here';  // 0.42.2: its lines were refused this page (no one signed in)
     if (j.running) return j.cancelling ? 'cancelling…' : 'running…';  // 0.31.0: asked to stop, said until it has ended
     if (j.cancelled && !j.ok) return 'cancelled';  // ended by it (one that ended well all the same is done)
     return j.ok ? 'done' : j.ok === false ? 'ended with a failure' : '';
@@ -3541,7 +3542,9 @@ table.flows .flow-words{color:var(--muted);font-size:11px;overflow-wrap:anywhere
     const line = st && data.querySelector('.term-panel.shell') ? $(`err-${selected()}`) : null;
     if (line) line.textContent = e.message; else data.innerHTML = `<p class="error">${esc(e.message)}</p>`;
   }
-  const followJobs = () => Object.values(st.machines).forEach((m) => { if (m.setup && m.setup.running && !(jobs[m.name] && jobs[m.name].running)) follow(m.name, m.setup.action, m.setup.steps); });
+  // a job the status says runs is followed (one begun from another page, or before a reload), unless this page follows
+  // it already, or was refused its lines (0.42.2: `unread`, set by pollJob for a 401)
+  const followJobs = () => Object.values(st.machines).forEach((m) => { if (m.setup && m.setup.running && !(jobs[m.name] && (jobs[m.name].running || jobs[m.name].unread))) follow(m.name, m.setup.action, m.setup.steps); });
 
   // a platform started before 0.21.0 (the page's files are read from its checkout at each request, its routes are those it
   // started with): the whole status at once, as the page asked it until then
@@ -3934,6 +3937,12 @@ table.flows .flow-words{color:var(--muted);font-size:11px;overflow-wrap:anywhere
       } catch (e) {
         j.term.write(`\n${e.message}\n`);
         j.running = false;
+        // 0.42.2: a job's lines and its answer are read from the page alone (GET .../job asks the login, as a
+        // terminal's read does). Refused for it (signed out meanwhile, or a platform that holds no login): its words
+        // are said here, the job is not followed again from this page while its status still says it runs
+        // (followJobs: each try would be refused, and a setup's end draws the page again), and the login is asked at
+        // once (signed out: the sign-in, which follows the job again once you are in)
+        if (e.status === 401) { j.unread = true; if (trays.length) keepSignedIn(0); }
       }
       syncJob(name);  // its state's words and (0.31.0) its Cancel, in place
       if (!j.running) break;

@@ -629,6 +629,10 @@ class Setup:
     the page's routes) is read there and set in its own thread, so its hook is asked as it was asked to run: never
     from what the thread happens to inherit."""
 
+    # 0.42.2: what is said of a job to a reader who is not shown to be at the page (describe, not `whole`): that it
+    # runs, since when and whether it can be stopped, and how it ended; its lines and its answer are its page's alone
+    STATE = ("machine", "action", "steps", "running", "startedAt", "ok", "cancels", "cancelling", "cancelled")
+
     def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None):
         self.machine = machine
         self.action = action
@@ -715,16 +719,20 @@ class Setup:
             cancel()
         return True
 
-    def describe(self, since: int | None = None, last: int | None = None) -> dict:
+    def describe(self, since: int | None = None, last: int | None = None, whole: bool = True) -> dict:
         """Its state; with `since`, the text printed after that offset (the panel's next part); `last`: only so many
         lines. 0.31.0: `cancels` (it can be asked to stop: the page offers Cancel while it runs), `cancelling` (it was
-        asked) and `cancelled` (it had been asked when its work ended, and it has ended)."""
+        asked) and `cancelled` (it had been asked when its work ended, and it has ended). 0.42.2: not `whole`, for a
+        reader who is not shown to be at the page: that a job runs or how it ended (STATE), never what it printed,
+        what each step said, its error's words or its answer."""
         running, cancelling = self.running, self.cancelling
         ok = None if self.done is None else (self.error is None and all(d["ok"] is not False for d in self.done))
         out = {"machine": self.machine.name, "action": self.action, "steps": list(self.steps or ()), "running": running,
                "lines": self.lines[-last:] if last else self.lines, "done": self.done, "error": self.error,
                "startedAt": self.started, "ok": ok,
                "cancels": self.cancels, "cancelling": cancelling, "cancelled": self.stopped and not running}
+        if not whole:
+            return {**{k: out[k] for k in self.STATE}, **({"hook": True} if self.hooked else {})}
         if self.hooked:
             out["hook"], out["answer"] = True, self.answer
         if since is not None:
@@ -1732,7 +1740,10 @@ class PlatformApp(Platform):
                 "group": group_of(m),  # 0.31.0: its group under AI ("inference", "harness"), "" in every other section
                 "enabled": on, "valid": valid, "why": why, "state": state,
                 "hidden": m.name in self.hidden(), "steps": list(getattr(m, "STEPS", ()) or ()), "asks": self.asks(m) if state == "active" else [],
-                "tabs": tabs_of(m), "hooks": self.hooks(m), "setup": setup.describe(last=200) if setup else None,
+                "tabs": tabs_of(m), "hooks": self.hooks(m),
+                # 0.42.2: its job's lines and answer for its page alone (the read's asker: _drawing), as GET .../job
+                # gives them; anyone else reads that it runs, or how it ended
+                "setup": setup.describe(last=200, whole=_asker() == PAGE) if setup else None,
                 "terminal": {"open": self.terminal_of(m.name) is not None}, "settings": self.settings_of(m),
                 "needs": answer, **self.api_card(m, on and state != "unmet"),
                 **self.internal_card(m, status if on and state != "unmet" else None)}
@@ -2506,6 +2517,11 @@ class PlatformApp(Platform):
                 with self._drawing(handler):  # 0.42.2: its status as its page draws it, told from a program's read
                     return 200, self.machine_status(m)
             if method == "GET" and action in ("setup", "job"):
+                # 0.42.2 (the user, 2026-11-27: "Refuse when no one is signed in"): a job's lines and its answer are
+                # its page's alone, as a terminal's read is. They are the platform's own record of what a person began
+                # there (a pull's lines, a plan's answer), and any program on the machine read them. The page follows
+                # its job by this route with its session's cookie, so each read of it asks the login
+                self._at_the_page(handler, "A job's lines and its answer are read")
                 with self._lock:
                     setup = self._setups.get(name)
                 since = int(query.get("since") or 0) if action == "job" else None

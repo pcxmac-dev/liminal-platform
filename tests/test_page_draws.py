@@ -8,8 +8,8 @@ and as no one otherwise: a program's request, a browser not signed in, a proof t
 login (it could not be made, or you turned it off). It is answered either way, and nothing is refused for it. So for
 everything the page draws a plugin from: its status (GET /api/machines/{name}, GET
 /api/machines, GET /api/status), its check, the instances, the AI assistants, the Databases section; and for a read
-asked by name (a tab's hook, its status). The overview and a job's lines ask no plugin, and the login nothing. A
-plugin is attached and let go as no one, whoever's read settled it.
+asked by name (a tab's hook, its status). The overview asks no plugin, and the login nothing (a job's lines are the
+page's alone: test_job_reads.py). A plugin is attached and let go as no one, whoever's read settled it.
 
 Stand-in plugins; the app asked directly, as its server asks it: nothing is served, no port is opened, no process is
 started (conftest's no_outside fails a test that does)."""
@@ -252,16 +252,16 @@ def test_the_asker_before_is_put_back_after_a_draw():
         app.stop()
 
 
-def test_the_overview_and_a_jobs_lines_ask_no_plugin_and_the_login_nothing():
-    """The page's first draw comes before anything is asked, and a job's lines are the platform's own record: neither
-    reaches a plugin, so there is no asker to name and the login is not shown the request."""
+def test_the_overview_asks_no_plugin_and_the_login_nothing():
+    """The page's first draw comes before anything is asked: it reaches no plugin, so there is no asker to name and
+    the login is not shown the request. (A job's lines are the platform's own record and reach no plugin either, but
+    they are the page's alone since 0.42.2: test_job_reads.py.)"""
     drawn, seen = Drawn(), []
     app = _app(drawn)
     _shows(app, False, seen)
     try:
         status, got = _get(app, "/api/overview")
         assert status == 200 and [p["name"] for p in got["plugins"]] == ["drawn"]
-        assert _get(app, "/api/machines/drawn/job")[0] == 200 and _get(app, "/api/machines/drawn/setup")[0] == 200
         assert _get(app, "/api/docker")[0] == 200
         assert drawn.asked == [] and seen == []
     finally:

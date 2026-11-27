@@ -191,7 +191,8 @@ one otherwise.
 - The page's own routes ask the login the same way (0.39.1). They ask no hook by name, so no plugin's word reaches
   them: a plugin's settings (`POST /api/plugins/{name}/settings`), its switches (`.../enabled`, `.../hidden`,
   `/api/machines/{name}/enabled`), its setup, its install and its packages' update (`.../setup`, `.../job`), a job's
-  Cancel (`.../job/cancel`), its login terminal (opened, read, typed into, closed) and a change in the Databases
+  Cancel (`.../job/cancel`), a job's lines and its answer (0.42.2: `GET .../job`, by which the page follows its job,
+  and `GET .../setup`), its login terminal (opened, read, typed into, closed) and a change in the Databases
   section (`POST /api/databases/instances`, all but `test`). Each is refused (401) unless the login shows you there,
   before it is read any further, and answered as before when it does. Before, any program on this PC sent them with
   two headers: a shell in a WSL distribution, a cloud plugin's Dynamic DNS hosts set. It is the same speed bump, and
@@ -207,8 +208,9 @@ one otherwise.
   read naming no one for the page and a program alike, and a read asked by name was handed over as the page for every
   POST. A plugin keeps what is a person's in a read for its own page by asking who asks; what the platform settles it
   by (`present`, `valid`, `applies`, `why`) it says to everyone, since the platform attaches and lets go by the last
-  status read. `GET /api/overview` and a job's lines ask no plugin. The same speed bump as above: a session is not a
-  proof.
+  status read. `GET /api/overview` asks no plugin. The platform does the same with its own record of a job: a status
+  says to everyone that a job runs, or how it ended, and gives its lines and its answer to the page alone. The same
+  speed bump as above: a session is not a proof.
 - A platform that holds no login shows no one (0.42.2): one that should hold it and does not (liminal-login could
   not be imported, its store could not be opened), and one you started with its login turned off
   (`LIMINAL_PLATFORM_LOGIN_URL=none`). With no login there is no person to show, so whatever a person alone asks is

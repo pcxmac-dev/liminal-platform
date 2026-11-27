@@ -37,7 +37,16 @@ on an older library too.
   program's request, a browser not signed in, a platform that holds no login. It is answered either way, and nothing
   is refused for it. So for a plugin's status (`GET /api/machines/{name}`,
   `/api/machines`, `/api/status`), its check, the instances, the AI assistants and the Databases section, and for
-  every read asked by name. `GET /api/overview` and a job's lines ask no plugin, as before.
+  every read asked by name. `GET /api/overview` asks no plugin, as before.
+- **A job's lines and its answer are read from its page alone** (the user: "Refuse when no one is signed in", as a
+  terminal's read is). `GET /api/machines/{name}/job`, by which the page follows its job, and `GET .../setup`
+  answered any program on the machine with what a job a person began had printed and answered. Both ask the login
+  first now and refuse (401) unless it shows a person at the page; a refused read is never held (`?wait=`). A status
+  carried the job's last 200 lines and its answer as well: it says to everyone that a job runs, or how it ended, and
+  gives the lines and the answer to the page alone. The page's follow is unchanged where you are signed in: it reads
+  with the session's cookie, and a job begun in a dialog is followed by its panel after the dialog closed. Signed
+  out meanwhile, the panel says the refusal, the page asks the login at once (the sign-in), and it no longer starts
+  the same follow again from a status that still says the job runs.
 - **A plugin is attached and let go as no one**, whoever's read settled it: the lifecycle is the platform's own act,
   also under its page's draw.
 - **The suite's platforms hold a stand-in login that shows a person** (`tests/conftest.py`'s `person`, every test;

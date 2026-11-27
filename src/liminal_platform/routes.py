@@ -55,10 +55,12 @@ ROUTES = (
     ("POST", "/api/plugins/{name}/hidden", "a plugin's icon hidden from the dock, or shown there again {on}"
      + AT_THE_PAGE, "change", "page"),
     ("GET", MACHINE, "one machine plugin's status: what its page draws (its tabs, its hooks, its External and "
-                     "Internal API)" + AS_THE_PAGE, "read", "page"),
-    ("GET", MACHINE + "/setup", "its setup or job under way, or its last one, with its lines", "stream", "client"),
+                     "Internal API; of its job, that it runs or how it ended, and its lines and answer for the page "
+                     "alone)" + AS_THE_PAGE, "read", "page"),
+    ("GET", MACHINE + "/setup", "its setup or job under way, or its last one, with its lines" + AT_THE_PAGE,
+     "stream", "page"),
     ("GET", MACHINE + "/job", "its job's text after an offset (?since=), held until more comes (?wait=, 5 s at the "
-                              "most)", "stream", "page"),
+                              "most), and its answer once it ended" + AT_THE_PAGE, "stream", "page"),
     ("GET", MACHINE + "/check", "its check of this machine for what it installs" + AS_THE_PAGE, "read", "page"),
     ("POST", MACHINE + "/job/cancel", "its job under way asked to stop {startedAt}: only a job whose hook its "
                                       "CANCEL_HOOKS names, which ends by itself between its steps" + AT_THE_PAGE,

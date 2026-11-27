@@ -62,6 +62,8 @@ GATED = (
     ("POST", "/api/machines/distro/job", {"action": "install"}, "A plugin's install or its packages' update is started"),
     ("POST", "/api/machines/distro/job", {"action": "update"}, "A plugin's install or its packages' update is started"),
     ("POST", "/api/machines/distro/job/cancel", {}, "A job is asked to stop"),
+    ("GET", "/api/machines/distro/job", None, "A job's lines and its answer are read"),  # 0.42.2: test_job_reads.py
+    ("GET", "/api/machines/distro/setup", None, "A job's lines and its answer are read"),
     ("POST", "/api/machines/distro/terminal", {}, "A terminal is opened"),
     ("GET", "/api/machines/distro/terminal", None, "A terminal is read"),
     ("POST", "/api/machines/distro/terminal/input", {"data": "id\r"}, "A terminal is typed into"),
@@ -211,6 +213,8 @@ def test_each_is_answered_as_before_when_the_login_shows_you_there(there):
         _ended(app, "distro")
         assert distro.setups == [("wsl",), None] and distro.updates == 1
         assert _answer(app, "POST", "/api/machines/distro/job/cancel", {})[0] == 409  # past the login: no job runs now
+        assert _answer(app, "GET", "/api/machines/distro/job")[1]["ok"] is True  # 0.42.2: the last job's lines, yours
+        assert _answer(app, "GET", "/api/machines/distro/setup")[0] == 200
         assert _answer(app, "POST", "/api/machines/distro/terminal", {})[0] == 200 and len(shells) == 1
         assert _answer(app, "GET", "/api/machines/distro/terminal")[0] == 200
         assert _answer(app, "POST", "/api/machines/distro/terminal/input", {"data": "id\r"}) == (200, {"sent": 3})
@@ -235,14 +239,13 @@ def test_the_reads_beside_them_are_answered_whoever_asks():
     app.instances_asked = lambda body: asked.append(body["action"]) or {"ok": True}
     try:
         assert _answer(app, "GET", "/api/machines/distro")[0] == 200  # its status, as its page draws it
-        assert _answer(app, "GET", "/api/machines/distro/job")[0] == 200  # a job's lines
-        assert _answer(app, "GET", "/api/machines/distro/setup")[0] == 200
         assert _answer(app, "POST", "/api/machines/distro/ask", {"hook": "status", "args": []})[0] == 200  # in neither word
         test = {"plugin": "duck", "action": "test", "name": "main"}
         assert _answer(app, "POST", "/api/databases/instances", test)[0] == 200
         assert asked == ["test"]  # an instance's test is a read: passed on to the section
         # none refused. 0.42.2: the login is shown the two that reach the plugin (its status drawn, its status asked by
-        # name), only to say who asks it; a job's lines and an instance's test ask it nothing
+        # name), only to say who asks it; an instance's test asks it nothing. (A job's lines are no longer among them:
+        # they are the page's alone, GATED above.)
         assert seen == [REQUEST, REQUEST]
     finally:
         app.stop()

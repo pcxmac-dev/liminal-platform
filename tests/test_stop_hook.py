@@ -199,8 +199,11 @@ def test_a_job_that_takes_a_cancel_is_asked_to_stop_and_waited_for_before_the_pl
         assert events == ["a model: stopped as asked", "told"]  # ended (and what it ran with it) before it is told
         assert lines == ["platform: puller asked pull as a job (1 argument)",
                          "platform: puller's pull asked to stop: the platform stops"]
-        done = _api(app, "GET", "/api/machines/puller/job")[1]
+        # its own record, read as the platform holds it: once it stops no one is shown to be at its page, so the
+        # route that reads a job (0.42.2: the page's alone) answers that it stops
+        done = app._setups["puller"].describe()
         assert (done["running"], done["cancelling"], done["cancelled"], done["ok"]) == (False, True, True, False)
+        assert _api(app, "GET", "/api/machines/puller/job") == (503, {"error": STOPPING})
         assert "pull asked to stop" in [r["what"] for r in app.traffic.recent() if r["to"] == "puller"]
         app.stop()  # a second stop: the first's end (0.35.0), nothing asked, waited for or told again
         assert events == ["a model: stopped as asked", "told"] and len(lines) == 2
@@ -221,7 +224,7 @@ def test_a_job_that_runs_to_its_end_is_neither_asked_nor_waited_for(monkeypatch)
         stopper.start()
         stopper.join(30)
         assert not stopper.is_alive() and events == ["told"]  # told at once; the build runs on, as every job did
-        assert _api(app, "GET", "/api/machines/puller/job")[1]["running"] is True
+        assert app._setups["puller"].describe()["running"] is True  # (its own record: see above)
         assert not any("asked to stop" in x for x in lines)
     finally:
         puller.go.set()
