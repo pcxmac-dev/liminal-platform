@@ -172,9 +172,10 @@ shown on its own Internal API view:
 
 Who may ask a hook (0.34.0, liminal-libs 1.66.0's `PLUGIN_ONLY_HOOKS`, `PAGE_ONLY_HOOKS` and `apps/asking.py`). The
 asker is handed over in so many words, never taken from what a thread inherits: the page, for `POST .../ask` and
-`.../job` (inside the job's own thread too, as the job records it where it is started); the plugin that asks, for its
-`app.ask` through the platform, as the platform names it (never an argument; one that took the name `page` asks as no
-one); no one otherwise.
+`.../job` (inside the job's own thread too, as the job records it where it is started) and, since 0.42.2, for a read
+the page draws a plugin from, when the login shows a person there (below); the plugin that asks, for its `app.ask`
+through the platform, as the platform names it (never an argument; one that took the name `page` asks as no one); no
+one otherwise.
 
 - A hook a plugin's `PLUGIN_ONLY_HOOKS` names (the MCP plugin's: an agent for a harness, a token for its window) is
   asked only by another plugin: over HTTP it is refused (403), and its page is never offered it (it is left out of the
@@ -194,8 +195,23 @@ one); no one otherwise.
   there, before it is read any further, and answered as before when it says you are or when the platform holds no
   login. Before, any program on this PC sent them with two headers: a shell in a WSL distribution, a cloud plugin's
   Dynamic DNS hosts set. It is the same speed bump, and the same proof takes its place.
-- A plugin whose words cannot be read is asked nothing by name. A plugin that says neither word is asked as before, and
-  the login is asked nothing for it.
+- A plugin whose words cannot be read is asked nothing by name. A hook a plugin answers and declares for no one is its
+  page's alone, as if `PAGE_ONLY_HOOKS` named it (0.42.0, closed by default): over HTTP the login is asked for every
+  hook but a read the plugin declares (`READ_HOOKS`, a tab of its own).
+- A read is answered whoever asks, and its asker says who did (0.42.2): the page (`asking.asker()` is `"page"`) when
+  the login shows a person there, or when the platform holds no login; no one for a program's request, a browser not
+  signed in, a login that could not be made. So for a plugin's status as its page draws it (`GET
+  /api/machines/{name}`, `/api/machines`, `/api/status`), its check, the instances, the AI assistants and the
+  Databases section, and for a read asked by name (`POST .../ask`: a tab's hook, its status). Before, a status was
+  read naming no one for the page and a program alike, and a read asked by name was handed over as the page for every
+  POST. A plugin keeps what is a person's in a read for its own page by asking who asks; what the platform settles it
+  by (`present`, `valid`, `applies`, `why`) it says to everyone, since the platform attaches and lets go by the last
+  status read. `GET /api/overview` and a job's lines ask no plugin. The same speed bump as above: a session is not a
+  proof.
+- A platform that should hold its login and does not (liminal-login could not be imported, its store could not be
+  opened) shows no one (0.42.2): whatever a person alone asks is refused (401), in words that say why and what puts
+  it right; a read is answered, naming no one. Started with `LIMINAL_PLATFORM_LOGIN_URL=none` it holds no login, and
+  asks as before.
 - With a liminal-libs before 1.66.0 the platform reads the two words from the plugin itself and holds them the same;
   there is no proof to ask, and no asker is handed to a plugin's hook.
 

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.42.2 (2026-11-27)
+
+The review of 0.42.x (item 14): its two findings on the platform, rated P2, and one more in the same gates. The
+library's half is liminal-libs 1.111.0; the platform closes on an older library too.
+
+- **A platform whose login could not be made shows no one.** The library's `App.present` answered None when
+  liminal-login could not be imported or its store could not be opened, and the platform read None as "no login".
+  Every hook a person alone asks, each of the page's own routes (a plugin's settings, its switches, its setup, a
+  job's Cancel, a change in the Databases section) and a login terminal were then open to any program on the machine
+  for as long as the platform ran, with one line in its log. None now means "no login" only for a platform started
+  with none (`LIMINAL_PLATFORM_LOGIN_URL=none`). One that should hold its login and does not refuses (401) whatever
+  a person alone asks, in words that say why and what puts it right (the library's `App.login_problem`, or the
+  platform's own on a library before 1.111.0). Its page is served as before, and a read is still answered.
+- **The Databases section's node makes a change only where the page's own route would** (liminal-libs 1.111.0's
+  `DatabasesHillock`): its `change` skipped the login the route asks, for any program of this user. It is refused
+  (401) wherever the platform holds a login, or should; a platform started with no sign-in makes it as before. Held
+  here by the platform's own tests.
+- **A plugin is asked as its page only for a person the login shows.** The page draws a plugin from `GET
+  /api/machines/{name}`, which read its status naming no asker, for the page and for any program alike; and a read
+  asked by name (`POST .../ask`: a tab's hook, its status) was handed over as the page for every POST, signed in or
+  not. So a plugin could not keep what is a person's in its status for its own page. A read over HTTP is now asked
+  as the page (`asking.asker()` is `"page"`) when the login shows a person there, or when the platform holds no
+  login, and as no one otherwise: a program's request, a browser not signed in, a login that could not be made. It
+  is answered either way, and nothing is refused for it. So for a plugin's status (`GET /api/machines/{name}`,
+  `/api/machines`, `/api/status`), its check, the instances, the AI assistants and the Databases section, and for
+  every read asked by name. `GET /api/overview` and a job's lines ask no plugin, as before.
+- **A plugin is attached and let go as no one**, whoever's read settled it: the lifecycle is the platform's own act,
+  also under its page's draw.
+- For a plugin that answers a reader that names no one with less: what the platform settles a plugin by must stay in
+  it (`present`, `valid`, `applies`, `why`). The platform attaches and lets go by the last status read, whoever
+  asked it.
+- `test_login_unmade.py` and `test_page_draws.py`; each fix taken out fails one of them. Three tests that held "the
+  login is asked nothing for a read" now hold the rule above. The Internal API's routes say it of each read.
+
 ## 0.42.1 (2026-11-26)
 
 The approval dialog begins its job (found at the first live install of a service, Jenkins in Liminal-Ubuntu).
