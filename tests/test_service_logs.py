@@ -1,0 +1,68 @@
+"""0.42.2 with liminal-libs 1.111.0 (the review's finding a). A container plugin's hosted_logs (a service's log: what its
+software prints, Jenkins its unlock password) was a declared read, so POST /api/machines/{name}/ask handed it to any
+program on this machine. The library declares it no read any more, so the platform's closed default asks its login for
+it as for every hook but a declared read: refused (401) for no one, asked as the page for a person signed in there.
+Nothing of the platform changed for it: this holds the library's fix at the platform's door.
+
+The library's stand-in container plugin on a FakeDocker; the app asked directly, as its server asks it: nothing is
+served, no port is opened, no process is started (conftest's no_outside fails a test that does)."""
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from liminal_libs import __version__ as LIBRARY
+from liminal_libs.apps import asking
+from liminal_libs.machines import containers as C
+from liminal_libs.machines import standins
+
+from conftest import api_answer as _api
+
+from liminal_platform.app import NOT_SHOWN, PlatformApp, person_alone
+
+# told by the library's version, not by the fix itself, so a 1.111.0 with the fix taken out fails here
+FIXED = tuple(int(x) for x in re.findall(r"\d+", LIBRARY)[:3]) >= (1, 111, 0)
+pytestmark = [pytest.mark.usefixtures("no_outside"),
+              pytest.mark.skipif(not FIXED, reason=f"liminal-libs {LIBRARY} declares hosted_logs a read (1.111.0 "
+                                                   "does not)")]
+
+
+class Host(standins.StandInHost):
+    """The stand-in container plugin, noting who asked for a service's log."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.asked: list = []
+
+    def hosted_logs(self, sid, part="", lines=100):
+        self.asked.append(asking.asker())
+        return super().hosted_logs(sid, part, lines)
+
+
+def _app(tmp_path):
+    out = standins.Outside(sleep=lambda s: None, health=lambda h, p, path: True, platform="windows::TEST",
+                           folder=tmp_path)
+    host = Host({"wsl-ubuntu": (standins.target(wsl=""), standins.FakeDocker())}, outside=out)
+    app = PlatformApp(log=lambda m: None, machines={host.name: host}, assistants={})
+    app.attach(host)
+    return app, host
+
+
+def test_a_services_log_is_asked_only_from_the_page_a_person_is_signed_in_at(tmp_path):
+    app, host = _app(tmp_path)
+    try:
+        assert person_alone(host, C.HOSTED_LOGS) and not person_alone(host, C.HOSTING)
+        ask = {"hook": C.HOSTED_LOGS, "args": ["jenkins/ci"]}
+        for said in (False, None):  # a program on this machine, a browser not signed in; a platform with no login
+            app.present = lambda handler, said=said: said
+            status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
+            assert status == 401
+            assert got["words"] == f"{host.title}'s hosted_logs is asked only from its page, and {NOT_SHOWN}"
+            assert host.asked == []  # never reached
+            assert _api(app, "POST", f"/api/machines/{host.name}/ask", {"hook": C.HOSTING, "args": []})[0] == 200
+        app.present = lambda handler: True  # the page a person is signed in at: the hook itself answers it, as the page
+        status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
+        assert status != 401 and host.asked == [asking.PAGE]
+    finally:
+        app.stop()

@@ -3370,7 +3370,7 @@ table.flows .flow-words{color:var(--muted);font-size:11px;overflow-wrap:anywhere
   // -- the right: the selected one's specifics ----------------------------------------------------------
   function facts(s) {
     // a status's own facts: neither its lists, its charts, its choices nor its summary
-    const skip = new Set(['rules', 'services', 'startups', 'processes', 'tables', 'charts', 'options', 'actions', 'forms', 'paths', 'summary', 'present', 'problem', 'valid', 'why']);
+    const skip = new Set(['rules', 'services', 'startups', 'processes', 'tables', 'charts', 'options', 'actions', 'forms', 'paths', 'summary', 'present', 'problem', 'valid', 'why', 'onOpen']);
     const flat = Object.entries(s || {}).filter(([k, v]) => !skip.has(k) && v !== '' && v !== null && typeof v !== 'object');
     const nested = Object.entries(s || {}).filter(([k, v]) => !skip.has(k) && v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length);
     const show = (v) => (v === true ? 'yes' : v === false ? 'no' : typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a} ${b}`).join(', ') : v);
@@ -3533,6 +3533,25 @@ table.flows .flow-words{color:var(--muted);font-size:11px;overflow-wrap:anywhere
     else { clearTimeout(trafficTimer); trafficGen += 1; }
     if (onPluginsTab() && !needsGone && Date.now() - needsAt > NEEDS_TAB_EVERY * 1000) loadNeeds(false);  // 0.40.0
     if (ownShown()) loadOwn();  // 0.32.0: the platform's own two views, asked while shown (again once a minute old)
+    askOnOpen();  // 0.42.2
+  }
+
+  // 0.42.2 (the user, 2026-11-27: "GitHub, GitLab, Jenkins, GoCD, Buildbot read when you open their page, signed in
+  // (the page asks once)"): a plugin's `onOpen`, the hook its status names for it, is asked once each time its page is
+  // opened (picked in the list, its address followed) or this page is loaded again; never on the redraws that follow,
+  // on another of its tabs, for the list's lines, or while the ask is under way. The platform gives it beside the
+  // status, only to the page a person is signed in at and only for a hook the page may ask (`asks`); a platform before
+  // 0.42.2 gives none, and nothing is asked. Its answer is drawn by asking the plugin again at once; a refusal is said
+  // at the head of its page, and is not asked again until the page is opened again.
+  let opened = '';  // the plugin whose page is open and whose onOpen was asked
+  function askOnOpen() {
+    const name = selected(), m = st && st.machines ? st.machines[name] : null;
+    if (opened && opened !== name) opened = '';  // its page left: asked again once it is opened again
+    if (!m || opened === name || off(m) || typeof m.onOpen !== 'string' || !m.onOpen || !(m.asks || []).includes(m.onOpen)) return;
+    opened = name;
+    api('POST', `api/machines/${enc(name)}/ask`, { hook: m.onOpen, args: [] })
+      .then(() => { say(name, ''); refresh(name); })
+      .catch((e) => { say(name, e.message); });
   }
 
   // the platform not answering, said: a terminal on the page stays where it is, typed into still (0.17.0: a view never
@@ -3691,6 +3710,7 @@ table.flows .flow-words{color:var(--muted);font-size:11px;overflow-wrap:anywhere
         if (d) day[name] = d.answer;
         st.machines[name] = m;
         if (selected() === name) redrawShown(m);
+        askOnOpen();  // 0.42.2: its onOpen, when this is the first answer that gives it since its page was opened
       }
     } catch (e) { if (g === gen) say(name, e.message); }
     schedule();

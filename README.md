@@ -263,6 +263,14 @@ Beside its summary and facts: `tables` (a title, the columns, the rows), `charts
 (buttons asking a hook by name) and `forms` (0.6.0): a hook asked with what the user fills in, once the user has
 confirmed the exact change.
 
+`onOpen` (0.42.2): `{"hook": "refresh"}`, one of its hooks the page asks once each time a person signed in opens that
+plugin's page or loads the page again (a plugin that reads a service, so its page shows what it reads without a Read
+again). Never on the redraws that follow, on another of its tabs, or for the list. The platform takes the key out of
+the status and gives the page the hook's name beside it (the plugin's `onOpen`) only when the status was asked as the
+page, a person signed in there, and only for a hook the page may ask it by name (`asks`): a browser no one is signed
+in at asks nothing, and a platform before 0.42.2 gives the page none. The hook's answer is drawn by asking the plugin
+again; a refusal is said at the head of its page.
+
 ```
 {"id": "set:example.com", "hook": "set_record", "title": "Set a record in example.com",
  "fields": [{"name": "domain", "label": "Domain", "type": "fixed", "value": "example.com"},

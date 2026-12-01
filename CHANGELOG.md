@@ -49,6 +49,19 @@ on an older library too.
   the same follow again from a status that still says the job runs.
 - **A plugin is attached and let go as no one**, whoever's read settled it: the lifecycle is the platform's own act,
   also under its page's draw.
+- **A plugin's page can read what it reaches as you open it** (`onOpen`; the user, 2026-11-27: "GitHub, GitLab,
+  Jenkins, GoCD, Buildbot read when you open their page, signed in (the page asks once)"). A status may say
+  `"onOpen": {"hook": "refresh"}`: the page asks that hook once each time a person signed in opens the plugin's page
+  or loads the page again, then draws the plugin again; never on the redraws that follow, on another of its tabs, or
+  for the list. The platform takes the key out of the status and gives the page the hook's name beside it (the
+  plugin's `onOpen`) only for a status asked as the page (a person signed in there) and only for a hook the page may
+  ask it by name: a browser no one is signed in at asks nothing, and the ask itself is gated as every hook is. A
+  platform before this gives the page none, so a page script served to an older platform asks nothing.
+- **A service's log is a person's over HTTP** (with liminal-libs 1.111.0, the review's finding a): a container
+  plugin's `hosted_logs` was a declared read, so `POST /api/machines/{name}/ask` handed it to any program on the
+  machine (as the page, before the fix above). The library declares it no read any more; the platform's closed
+  default asks its login for it, as for every hook but a declared read: refused (401) for no one, answered for the
+  page a person is signed in at. Nothing changed here: `test_service_logs.py` holds it.
 - **The suite's platforms hold a stand-in login that shows a person** (`tests/conftest.py`'s `person`, every test;
   the user: "give tests a stand-in login that shows a person (a fixture), rather than keeping an open path for
   tests"). The suite turned the login off, and 81 of its tests asked what is a person's through that open path; they

@@ -491,6 +491,25 @@ def person_alone(plugin, hook: str) -> bool:
         return True
 
 
+ON_OPEN = "onOpen"
+
+
+def on_open(status, asks, page: bool) -> tuple:
+    """0.42.2 (the user, 2026-11-27: "GitHub, GitLab, Jenkins, GoCD, Buildbot read when you open their page, signed in
+    (the page asks once)"): a plugin's status may say `"onOpen": {"hook": name}`, one of its hooks its page asks once
+    each time a person signed in opens or reloads that plugin's page (a read of what it reaches, which otherwise waits
+    for Read again). The key is taken out of the status (a copy; nothing else of it is changed) and handed to the page
+    beside it, as the plugin's `onOpen` (the hook's name), only when the status was asked as the page (the login shows
+    a person there: _drawing) and the hook is one the page may ask it by name (`asks`: Platform.asks). Else "": the
+    page asks nothing for a browser no one is signed in at, nor a hook it may not ask. (status, the hook or "")."""
+    if not isinstance(status, dict) or ON_OPEN not in status:
+        return status, ""
+    said = status[ON_OPEN]
+    rest = {k: v for k, v in status.items() if k != ON_OPEN}
+    hook = said.get("hook") if isinstance(said, dict) else None
+    return rest, (hook if page and isinstance(hook, str) and hook in asks else "")
+
+
 def _asker() -> str | None:
     """Who asks now, as the library hands it over (asking.asker): PAGE, a plugin's name, or None. None with a library
     before 1.66.0, which hands no one over."""
@@ -1735,12 +1754,14 @@ class PlatformApp(Platform):
         self._settle(m, state == "active", held=state == "unmet" and bool(answer.get("held")))
         with self._lock:
             setup = self._setups.get(m.name)
+        asks = self.asks(m) if state == "active" else []
+        status, opens = on_open(status, asks, _asker() == PAGE)  # 0.42.2: the hook its page asks once as it opens
         return {"name": m.name, "title": m.title, "about": m.about, "version": m.version, "status": status,
                 "icon": getattr(m, "ICON", "") or "chip", "section": section_of(m),
                 "group": group_of(m),  # 0.31.0: its group under AI ("inference", "harness"), "" in every other section
                 "enabled": on, "valid": valid, "why": why, "state": state,
-                "hidden": m.name in self.hidden(), "steps": list(getattr(m, "STEPS", ()) or ()), "asks": self.asks(m) if state == "active" else [],
-                "tabs": tabs_of(m), "hooks": self.hooks(m),
+                "hidden": m.name in self.hidden(), "steps": list(getattr(m, "STEPS", ()) or ()), "asks": asks,
+                "onOpen": opens, "tabs": tabs_of(m), "hooks": self.hooks(m),
                 # 0.42.2: its job's lines and answer for its page alone (the read's asker: _drawing), as GET .../job
                 # gives them; anyone else reads that it runs, or how it ended
                 "setup": setup.describe(last=200, whole=_asker() == PAGE) if setup else None,
