@@ -1356,7 +1356,8 @@ def test_a_plugin_not_valid_yet_shows_what_it_needs_in_its_tables():
     assert "`<div id=\"tables-${esc(m.name)}\">${statTables(m)}</div>` + installHtml(m)" in branch
     assert "a && can.has(a.hook)" in js[js.index("function askButton(m, a, can) {"):]  # an ask's button: only what it may be asked
     assert "can.has(f.hook)" in js[js.index("function formsOf(m) {"):js.index("function formButton(m, b, forms) {")]
-    assert '"asks": self.asks(m) if state == "active" else []' in inspect.getsource(app_module)  # none while not active
+    source = inspect.getsource(app_module)  # none while not active (0.42.2: named once, for its onOpen too)
+    assert 'asks = self.asks(m) if state == "active" else []' in source and '"asks": asks,' in source
 
 
 class Server(MachinePlugin):
