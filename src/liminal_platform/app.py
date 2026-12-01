@@ -522,6 +522,14 @@ def _asked_by(who):
     return asking_mod.asking(who) if asking_mod is not None else contextlib.nullcontext()
 
 
+def as_the_page():
+    """The page as the asker for a block (_asked_by(PAGE)): the command line's reads of a plugin's status (0.42.3,
+    Monday list item 7), which print what the page draws of it, though the shell they run in names no one. A plugin
+    tells its page's status from no one's (the Hyper-V, eBPF and Namecheap plugins keep what is its page's out of
+    one naming no one), so its page is named here as the page's own routes name it. Nothing with an older library."""
+    return _asked_by(PAGE)
+
+
 def _handed(target):
     """`target` carrying the asker of this moment into the thread that runs it (asking.handed: a job's hand-over, read
     where the job is started, set in its own thread); `target` itself with an older library. The asking person's login
@@ -1151,14 +1159,17 @@ class PlatformApp(Platform):
     def set_enabled(self, name: str, on: bool) -> dict:
         """A machine plugin enabled or disabled (the tray's right click, the switch on its page). Disabled, the
         platform asks it nothing, its icon leaves the tray and it is detached (a plugin that samples stops);
-        enabled, it is attached again when the platform attaches its plugins. Kept across restarts."""
+        enabled, it is attached again when the platform attaches its plugins. Kept across restarts. The answer is its
+        status, which the page draws at once: its two routes ask it as the page (0.42.3), and its detach is the
+        platform's own act, as no one, as _settle's is."""
         m = self.platform_plugin(name)
         self._keep(lambda disabled, hidden: (disabled.discard if on else disabled.add)(name))
         with self._lock:
             if self._active is not None:  # the tray follows without asking every plugin again
                 self._active = (self._active[0], [n for n in self._active[1] if n != name])
         if not on and self.plugin(name) is not None:
-            self.detach(name)
+            with _asked_by(None):  # 0.42.3: let go as no one, under the page's switch too: the platform's own act
+                self.detach(name)
         self.log(f"platform: {name} {'enabled' if on else 'disabled'}")
         if name not in self.machines():  # an AI assistant
             return self.assistant_status(m)
@@ -2523,7 +2534,8 @@ class PlatformApp(Platform):
             on = body.get("on")
             if not isinstance(on, bool):
                 raise Refused(HTTPStatus.BAD_REQUEST, "on is true or false")
-            return 200, self.set_enabled(path[len("/api/plugins/"):-len("/enabled")], on)
+            with _asked_by(PAGE):  # 0.42.3: its answer, the plugin's status, the page draws; the login showed you there
+                return 200, self.set_enabled(path[len("/api/plugins/"):-len("/enabled")], on)
         if method == "POST" and path.startswith("/api/plugins/") and path.endswith("/hidden"):
             self._at_the_page(handler, "A plugin's icon is hidden or shown")
             on = body.get("on")
@@ -2625,7 +2637,8 @@ class PlatformApp(Platform):
                 on = body.get("on")
                 if not isinstance(on, bool):
                     raise Refused(HTTPStatus.BAD_REQUEST, "on is true or false")
-                return 200, self.set_enabled(name, on)
+                with _asked_by(PAGE):  # 0.42.3: as POST /api/plugins/{name}/enabled asks it
+                    return 200, self.set_enabled(name, on)
             if action == "run":  # the review of 2026-11-21 (item 26): any program or account here could send it
                 raise Refused(HTTPStatus.NOT_FOUND, 'no route runs a command on a machine (0.34.1): it ran any words given, as root or elevated, with no sign-in and no confirmation. On this machine: liminal-platform machine NAME run -- COMMAND')
         return super().api(handler, method, path, query, body)

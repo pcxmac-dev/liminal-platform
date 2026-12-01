@@ -286,6 +286,31 @@ def test_a_plugin_is_attached_and_let_go_as_no_one_whoever_drew_the_status_that_
         app.stop()
 
 
+@pytest.mark.parametrize("path", ["/api/plugins/drawn/enabled", "/api/machines/drawn/enabled"])
+def test_a_switchs_answer_is_the_status_its_page_draws_and_its_detach_no_ones(path):
+    """0.42.3 (Monday list item 7): a plugin's switch answers with its status, which the page draws at once
+    (platform.js marks it), so it is read as the page: both routes are refused unless the login shows you there
+    (test_page_routes.py). A plugin that keeps what is its page's out of a status naming no one (Hyper-V, eBPF,
+    Namecheap) would have been drawn without it until its next read. The detach a switch turned off makes, and the
+    attach that turning it on again brings, are the platform's own act: as no one."""
+    drawn = Drawn()
+    app = _app(drawn, attach=False)
+    app.attach_plugins([])  # the platform attaches its plugins from now on (nothing given: none attached here)
+    _shows(app, True)
+    try:
+        assert _get(app, "/api/machines/drawn")[1]["state"] == "active" and drawn.app is app
+        drawn.asked.clear()
+        status, got, *_ = app.api(REQUEST, "POST", path, {}, {"on": False})
+        assert status == 200 and got["state"] == "disabled" and drawn.app is None
+        assert drawn.asked == [("detach", None)]  # disabled, it is asked nothing
+        status, got, *_ = app.api(REQUEST, "POST", path, {}, {"on": True})
+        assert status == 200 and got["state"] == "active" and drawn.app is app
+        assert drawn.asked == [("detach", None), ("status", PAGE), ("attach", None)]
+        assert asking.asker() is None  # the asker before, put back
+    finally:
+        app.stop()
+
+
 def test_the_routes_table_says_it_of_each_read_that_reaches_a_plugin_and_of_no_other():
     assert AS_THE_PAGE == "; asked as the page when the login shows you there, as no one otherwise"
     said = {(method, path) for method, path, words, *_ in ROUTES if AS_THE_PAGE in words}
@@ -294,3 +319,6 @@ def test_the_routes_table_says_it_of_each_read_that_reaches_a_plugin_and_of_no_o
                     ("GET", MACHINE + "/check")}
     ask = next(words for method, path, words, *_ in ROUTES if (method, path) == ("POST", MACHINE + "/ask"))
     assert "a read asked as the page when the login shows you there, as no one otherwise" in ask
+    switch = next(words for method, path, words, *_ in ROUTES
+                  if (method, path) == ("POST", "/api/plugins/{name}/enabled"))
+    assert "the answer is its status, read as the page" in switch  # 0.42.3: refused unless the login shows you there

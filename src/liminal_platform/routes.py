@@ -51,7 +51,8 @@ ROUTES = (
                                              "keys only, a value never shown back or logged" + AT_THE_PAGE,
      "change", "page"),
     ("POST", "/api/plugins/{name}/enabled", "a plugin enabled or disabled {on}: disabled, it is asked nothing and "
-                                            "detached" + AT_THE_PAGE, "change", "page"),
+                                            "detached; the answer is its status, read as the page" + AT_THE_PAGE,
+     "change", "page"),
     ("POST", "/api/plugins/{name}/hidden", "a plugin's icon hidden from the dock, or shown there again {on}"
      + AT_THE_PAGE, "change", "page"),
     ("GET", MACHINE, "one machine plugin's status: what its page draws (its tabs, its hooks, its External and "

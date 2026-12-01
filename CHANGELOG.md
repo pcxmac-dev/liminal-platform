@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.42.3 (2026-12-01)
+
+Monday list item 7 (the user: "Yes, change it"): the Hyper-V, eBPF and Namecheap plugins (0.2.5, 0.1.6 and 0.3.9) no
+longer take a status that names no one for their page's, now that 0.42.2 names the page where it draws them. Two of the
+platform's own reads still named no one where what they return is drawn as the page's:
+
+- **A plugin's switch answers with the status its page draws.** POST /api/plugins/{name}/enabled and POST
+  /api/machines/{name}/enabled answer with the plugin's status, which the page draws at once. It was read naming no
+  one, so turning such a plugin on would have drawn its page without its VMs, its programs, maps and links, or its
+  domains, until the next read. Both routes are refused unless the login shows you at the page, so the status is read
+  as the page now. The detach that turning a plugin off makes is the platform's own act, as no one, as the attach and
+  the detach a status settles have been since 0.42.2.
+- **The command line names the page for the status it prints** (`as_the_page`): `liminal-platform status` and
+  `liminal-platform machine NAME status` print what the page draws of each plugin, though the shell they run in names
+  no one. Without it the eBPF plugin's status, naming no one, would start no read on a one-shot command, and `status`
+  would say "not present" for it.
+
+Tests: a switch's status is read as the page, its detach and the attach after it as no one; the routes table says so of
+the switch; the command line's two status commands read each status as the page, the asker before put back. Each fails
+with its part undone. Run on liminal-libs 1.112.1 with the three plugins' branches. No new requirement.
+
 ## 0.42.2 (2026-11-27)
 
 The review of 0.42.x (item 14): its two findings on the platform, rated P2, one more in the same gates, and the

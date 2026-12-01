@@ -1,6 +1,7 @@
 """The command line: status, one machine's status, setup and a command, through a stand-in registry."""
 from __future__ import annotations
 
+from liminal_libs.apps import asking
 from liminal_platform import cli
 from liminal_platform.app import PlatformApp
 
@@ -30,6 +31,28 @@ def test_a_machine_disabled_and_enabled_from_the_command_line(monkeypatch, capsy
     assert cli.main(["machine", "box", "setup"]) == 2 and "box is disabled" in capsys.readouterr().err and box.setups == []
     assert cli.main(["machine", "box", "enable"]) == 0 and capsys.readouterr().out == "box: enabled\n"
     assert cli.main(["status"]) == 0 and "box: A box; present" in capsys.readouterr().out
+
+
+def test_the_command_line_asks_each_status_as_the_page_draws_it(monkeypatch, capsys):
+    """0.42.3 (Monday list item 7): the status the command line prints is what the page draws of each plugin, so it is
+    asked as the page (asking.PAGE), though the shell names no one: a plugin answers no one without what is its page's
+    (the eBPF plugin's status naming no one starts no read, and `status` said "not present" for it). The asker before
+    is put back after."""
+    asked = []
+
+    class Noting(Box):
+        def status(self) -> dict:
+            asked.append(asking.asker())
+            return super().status()
+
+    box = Noting()
+    monkeypatch.setattr(cli, "_app", lambda log=print: PlatformApp(log=lambda m: None, machines={"box": box}))
+    with asking.asking(None):
+        assert cli.main(["status"]) == 0 and "box: A box; present" in capsys.readouterr().out
+        assert asked and set(asked) == {asking.PAGE} and asking.asker() is None
+        del asked[:]
+        assert cli.main(["machine", "box", "status"]) == 0 and '"present": true' in capsys.readouterr().out
+        assert asked and set(asked) == {asking.PAGE} and asking.asker() is None
 
 
 class Linuxy(Box):

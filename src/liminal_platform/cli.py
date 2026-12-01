@@ -16,7 +16,7 @@ from liminal_libs import docker as docker_mod
 from liminal_libs.logs import Logger
 
 from . import __version__
-from .app import PlatformApp, facts, platform_dir
+from .app import PlatformApp, as_the_page, facts, platform_dir
 
 QUIET_SECONDS = 600.0
 # 0.31.0: on POSIX (the Linux platform, WSL's among them) these end the serve as Ctrl+C does, so the platform stops
@@ -191,7 +191,8 @@ def cmd_status(args) -> int:
         if not app.enabled(name):
             print(f"{name}: {m.title}; disabled")
             continue
-        answer = app.machine_status(m)
+        with as_the_page():  # 0.42.3: what its page draws, asked as its page (the shell names no one)
+            answer = app.machine_status(m)
         st = answer["status"]
         if answer.get("state") == "unmet":  # 0.40.0: its needs, in the page's words
             sort = (answer.get("needs") or {}).get("sort")
@@ -218,7 +219,9 @@ def cmd_machine(args) -> int:
         print(f"{m.name}: {args.action}d")
         return 0
     if args.action == "status":
-        print(json.dumps(app.machine_status(m)["status"], indent=1))
+        with as_the_page():  # 0.42.3: what its page draws, asked as its page (the shell names no one)
+            answer = app.machine_status(m)
+        print(json.dumps(answer["status"], indent=1))
         return 0
     if not app.enabled(m.name):
         print(f"{m.name} is disabled: liminal-platform machine {m.name} enable", file=sys.stderr)
