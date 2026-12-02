@@ -27,6 +27,28 @@ SPEC = {"owner": "jenkins", "name": "ci", "title": "Jenkins", "system": "linux",
     "volumes": [{"name": "home", "path": "/var/jenkins_home", "holds": "its jobs"}], "memory": 1 << 30}]}
 
 
+def test_a_plans_plugin_the_page_read_while_it_could_not_be_is_read_again_before_words_are_drawn():
+    """0.42.4 (Monday list item 11, a gap the live checks of 2026-11-26 found): the page judged a plan's plugin by its
+    last read of it, and reads a plugin again only while its own page is shown; a container plugin that was not valid
+    as the page loaded had nothing the page may ask, so a service change planned later from the service's page got its
+    plans' words in place of the dialog. Now each plugin a plan names whose last read gives no approve_plan is read
+    again first (GET api/machines/<name>), and the dialog follows that read; still none: words, as before. The
+    script's text is read (no browser here); it ran on stand-ins in headless Edge by hand."""
+    js = _script()
+    now = _part(js, "async function approvableNow(")
+    read = "api('GET', `api/machines/${encodeURIComponent(name)}`)"  # as refresh(name) reads the shown one
+    assert now.index("if (approvable(answer)) return true;") < now.index(read)
+    assert "!arrayOf(st.machines[x.plugin].asks).includes('approve_plan')" in now  # only those that lacked it
+    assert "if (!stale.length) return false;" in now  # an answer naming nothing to read again: words, at once
+    assert "st.machines[name] = m;" in now and "() => null" in now  # read again and kept; a failed read changes nothing
+    assert now.rstrip().endswith("return approvable(answer);")
+    at = js.index("if (!err && out && out.job) {")
+    answered = js[at:js.index("d.step = 'done';", at)]
+    assert "if (!err && await approvableNow(out && out.answer)) {" in answered
+    assert answered.index("await approvableNow(") < answered.index("if (dlg !== d) return;  // 0.42.4") \
+        < answered.index("approvals(d, out.answer);")  # a dialog closed meanwhile is left closed
+
+
 def test_the_dialog_is_drawn_after_its_last_plan_is_approved():
     """0.42.1 (the first live install, 2026-11-26): planYes steps past the last plan (a.i == a.items.length) and
     planThen draws the dialog busy before it begins the job; approvalHtml read a.items[a.i] there, threw, and the job
@@ -98,7 +120,7 @@ def test_plugin_state_says_the_platforms_last_word_asking_nothing(tmp_path):
 def test_the_dialog_asks_each_plan_in_its_own_plugins_words_then_starts_the_job():
     js = _script()
     send = _part(js, "async function send() {")
-    assert "if (!err && approvable(out && out.answer)) {" in send
+    assert "if (!err && await approvableNow(out && out.answer)) {" in send  # 0.42.4: its plugins read again first
     approvable = _part(js, "const approvable = (a) =>", ";\n")
     assert "includes('approve_plan')" in approvable  # only a plugin whose page asks approve_plan
     words = _part(js, "async function planWords(d) {")

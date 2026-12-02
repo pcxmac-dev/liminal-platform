@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.42.4 (2026-12-01)
+
+A service change planned from a page that loaded while its container plugin could not be read gets the approval
+dialog (Monday list item 11, a gap the live checks of 2026-11-26 found). The page judged a plan's plugin by its last
+read of it, and reads a plugin again only while its own page is shown: a container plugin that was not valid as the
+page loaded had nothing the page may ask (no `approve_plan` among its asks), so a change planned later from a
+service's page got its plans' words in place of the dialog, though the container plugin answered by then.
+
+- Before an answer's plans are drawn as words, each plugin a plan names whose last read gives no `approve_plan` is
+  read again (`GET api/machines/<name>`), and the dialog follows that read. Still none (the plugin still not valid, or
+  its read failed): words, as before. A dialog closed meanwhile is left closed.
+- Tests: tests/test_approval_dialog.py (the script's text: what is read again and when, the dialog after it). The
+  script ran on stand-ins in headless Edge (a plan's plugin read as not valid, then valid; still not valid; a read
+  that fails; an answer with no plan).
+
 ## 0.42.3 (2026-12-01)
 
 Monday list item 7 (the user: "Yes, change it"): the Hyper-V, eBPF and Namecheap plugins (0.2.5, 0.1.6 and 0.3.9) no

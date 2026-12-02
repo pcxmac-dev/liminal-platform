@@ -1555,7 +1555,8 @@
       follow(d.name, 'hook', [], what, out.job.startedAt);  // 0.31.0: the job it began, which its Cancel names
       return;
     }
-    if (!err && approvable(out && out.answer)) {  // 0.37.0: a plan waits for your approval first
+    if (!err && await approvableNow(out && out.answer)) {  // 0.37.0: a plan waits for your approval first
+      if (dlg !== d) return;  // 0.42.4: closed while its plans' plugins were read again
       approvals(d, out.answer);
       return;
     }
@@ -1591,6 +1592,21 @@
   const approvable = (a) => !!a && typeof a === 'object' && Array.isArray(a.approve) && a.approve.length > 0
     && a.approve.every((x) => x && typeof x.plugin === 'string' && typeof x.plan === 'string'
       && arrayOf((pluginOf(x.plugin) || {}).asks).includes('approve_plan'));
+  // 0.42.4 (Monday list item 11, a gap the live checks of 2026-11-26 found): a plan's plugin is judged by the page's
+  // last read of it, and the page reads a plugin again only while its own page is shown. A container plugin that could
+  // not be read as the page loaded (not valid then: nothing the page may ask it) stayed so here, so a service change
+  // planned later from the service's page got its plans' words in place of the approval dialog. Now each plugin a
+  // plan names whose last read gives no approve_plan is read again first; still none: words, as before.
+  async function approvableNow(answer) {
+    if (approvable(answer)) return true;
+    if (!answer || typeof answer !== 'object' || !Array.isArray(answer.approve) || !answer.approve.length) return false;
+    const stale = [...new Set(answer.approve.filter((x) => x && typeof x.plugin === 'string' && st.machines[x.plugin]
+      && !arrayOf(st.machines[x.plugin].asks).includes('approve_plan')).map((x) => x.plugin))];
+    if (!stale.length) return false;
+    await Promise.all(stale.map((name) => api('GET', `api/machines/${encodeURIComponent(name)}`)
+      .then((m) => { if (m && typeof m === 'object' && st.machines[name]) st.machines[name] = m; }, () => null)));
+    return approvable(answer);
+  }
   async function approvals(d, answer) {
     d.approval = { items: answer.approve.map((x) => ({ plugin: x.plugin, plan: x.plan })), i: 0, words: null, k: -1,
       accepted: [], then: answer.then && typeof answer.then === 'object' ? answer.then : null, done: [] };
