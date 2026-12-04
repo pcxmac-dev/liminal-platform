@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.42.6 (2026-12-04)
+
+On liminal-libs 1.116.1 (D23's T37 and its review fixes; its floor now): each process writes its own file of records
+under the log folder, and the library's Logger is a shim. No source change here; the serve test follows D23's names
+(the T37 review's M2): its log's source is `app-platform` (the name given kept as `short`), and the printed line
+says `[pid N app-platform]`. It fails on liminal-libs 1.115.1 and passes on 1.116.1.
+
 ## 0.42.5 (2026-12-04)
 
 Timestamps on every log for performance review (the user, 2026-12-04: "Make sure timestamps on all logs for

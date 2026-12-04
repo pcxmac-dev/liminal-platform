@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "liminal-platform"
-version = "0.42.5"  # the platform app's own release (CHANGELOG.md)
+version = "0.42.6"  # the platform app's own release (CHANGELOG.md)
 description = "The Liminal platform: the interface to the software and hardware under the framework, with its machine plugins (WSL distributions with Docker inside), the Docker instances and the AI assistants."
 readme = "README.md"
 requires-python = ">=3.10"
 # Licence: 0BSD (LICENSE; LICENSE.md lists the terms of every part, D21). No `license` field yet: PEP 639's
 # license = "0BSD" needs setuptools 77 or later, the build asks only for setuptools>=68, and no setuptools is
 # installed in the app's venv to build against.
-dependencies = ["liminal-libs>=1.115.0"]  # 0.42.5: the stamped Logger, timed, install; 0.36.0: the platform core (apps/platform.py); 0.40.0: needs.py, facts.py, PLATFORM_KINDS
+dependencies = ["liminal-libs>=1.116.1"]  # 0.42.6: D23's records (logbook); 0.42.5: the stamped Logger, timed, install; 0.36.0: the platform core (apps/platform.py); 0.40.0: needs.py, facts.py, PLATFORM_KINDS
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
