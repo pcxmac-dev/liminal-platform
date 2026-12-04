@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.42.5 (2026-12-04)
+
+Timestamps on every log for performance review (the user, 2026-12-04: "Make sure timestamps on all logs for
+performance review"; liminal-libs 1.115.0, its floor now). platform.log's lines, and the console's, start with the
+standard stamp (local time, microseconds, its offset), the pid and `platform`; serve installs the library's
+`logging` and traceback handlers, so a record or an uncaught traceback lands there stamped, and its start line is
+stamped too. Timed: serve's plugins attached and its Databases section served; and every job (a setup, a packages'
+update, a hook) says its end and time, `platform: NAME's ACTION ended (ok|failed|cancelled): 123.4 ms`, from the
+perf_counter it kept for the traffic alone.
+
 ## 0.42.4 (2026-12-01)
 
 A service change planned from a page that loaded while its container plugin could not be read gets the approval

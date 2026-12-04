@@ -274,10 +274,19 @@ def test_the_serve_command_ends_by_a_signal_and_stops_the_platform(monkeypatch, 
     assert (port, browser, until_quiet) == (8775, False, None) and isinstance(stop, cli.Ending)
     assert platform.stops == 1  # the serve's own stop; the command's sees it stopped (0.35.0: once)
     assert platform.nodes == 1  # 0.36.0: the Databases section's node, once, before the page
-    assert platform.lines == [said]
+    import re
+
+    # 0.42.5: the Databases section's serving timed first (performance review), then the signal's line
+    assert re.fullmatch(r"platform: its Databases section served: \d+\.\d ms", platform.lines[0])
+    assert platform.lines[1:] == [said]
     assert quiet.calls == (1 if number == 1 else 0)
     # printed: only what came before the signal (after SIGHUP its terminal is gone)
-    assert capsys.readouterr().out == "platform: its page at port 8775 (Ctrl+C to stop)\n"
+    from liminal_libs import logs
+
+    out = capsys.readouterr().out
+    printed = logs.parse(out)  # stamped, as the log's lines are (0.42.5)
+    assert out.count("\n") == 1 and printed.at is not None and printed.source == "platform"
+    assert printed.text == "platform: its page at port 8775 (Ctrl+C to stop)"
     assert callable(signals.handlers[15]) and callable(signals.handlers[1])  # kept until the process ends
     signals.send(15)  # one more as the process ends (atexit stopping the children): nothing raised
     assert stop.by == ("SIGTERM" if number == 15 else "SIGHUP")

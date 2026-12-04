@@ -392,3 +392,12 @@ def script_part(script: str, start: str, end: str = "\n  }") -> str:
     spaces)."""
     at = script.index(start)
     return script[at:script.index(end, at)]
+
+
+@pytest.fixture(autouse=True)
+def this_processs_log_hooks_kept(monkeypatch):
+    """serve installs no logging handler or excepthook in the test process (liminal-libs 1.115.0's logs.install):
+    the hooks are the library's to test."""
+    from liminal_platform import cli
+
+    monkeypatch.setattr(cli, "install_logs", lambda *a, **kw: None)

@@ -142,3 +142,26 @@ def test_the_platforms_job_route_lets_go_of_a_password_however_its_job_ends(hook
         assert held() is None, [type(r).__name__ for r in gc.get_referrers(held())]  # nothing the platform keeps
     finally:
         app.stop()
+
+
+def test_a_jobs_end_and_its_time_are_said_in_the_platforms_log():
+    """0.42.5 (performance review): every job says how it ended and how long it took, in milliseconds."""
+    import re
+
+    said: list[str] = []
+    box = Box()
+    job = Setup(box, None, "install_nftables", call=lambda log: box.ask("install_nftables", log=log), log=said.append)
+    job.thread.start()
+    job.thread.join(5)
+
+    class Failing(Box):
+        def ask(self, hook, *args, log=None):
+            raise RuntimeError("no disk")
+
+    broken = Failing()
+    failed = Setup(broken, None, "install_nftables", call=lambda log: broken.ask("x", log=log), log=said.append)
+    failed.thread.start()
+    failed.thread.join(5)
+    assert len(said) == 2
+    assert re.fullmatch(r"platform: box's install_nftables ended \(ok\): \d+\.\d ms", said[0])
+    assert re.fullmatch(r"platform: box's install_nftables ended \(failed\): \d+\.\d ms", said[1])

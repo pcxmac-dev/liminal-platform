@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 
 from liminal_libs import docker as docker_mod
-from liminal_libs.logs import Logger
+from liminal_libs.logs import Logger, console, install as install_logs, timed
 
 from . import __version__
 from .app import PlatformApp, as_the_page, facts, platform_dir
@@ -147,7 +147,8 @@ def _app(log=print, once: bool = True) -> PlatformApp:
     """The platform app with its plugins attached; `once` (every command but serve): answering and ending, so a plugin
     starts no background work of its own (0.20.1: a status had started each cloud plugin's reads and a Dynamic DNS pass)."""
     app = PlatformApp(log=log, once=once)
-    app.attach_plugins()
+    with timed(log if not once else None, "platform: plugins attached"):  # serve's start, timed (0.42.5)
+        app.attach_plugins()
     return app
 
 
@@ -157,7 +158,8 @@ def serve_databases(app) -> None:
     platform's page (Platform._end_server). One that cannot be served (liminal-net not installed, its scope not
     reached) is logged and the platform is served all the same: its own page changes the instances still."""
     try:
-        app.serve_databases()
+        with timed(app.log, "platform: its Databases section served"):
+            app.serve_databases()
     except Exception as e:  # noqa: BLE001 - the page works without the node
         app.log(f"platform: its Databases section is not served as a node: {type(e).__name__}: {e}")
 
@@ -166,12 +168,14 @@ def cmd_serve(args) -> int:
     """The page served until Ctrl+C (or, 0.31.0, SIGTERM or SIGHUP on POSIX: end_on_signals), or until no page has
     been in touch for QUIET_SECONDS with --until-quiet; then the platform stopped, its plugins told."""
     folder = platform_dir()
-    app = _app(Logger(folder / "logs" / "platform.log"), once=False)
+    log = Logger(folder / "logs" / "platform.log", source="platform")  # each line stamped, its pid, `platform`
+    install_logs("platform", log)  # the process's logging records and an uncaught traceback, stamped there
+    app = _app(log, once=False)
     port = args.port if args.port is not None else app.port()
     serve_databases(app)
     ending = Ending(log=app.log, name="platform")
     end_on_signals(ending)  # kept until the process ends: a signal while it stops changes nothing
-    print(f"platform: its page at {app.url(port)} (Ctrl+C to stop)", flush=True)
+    console("platform")(f"platform: its page at {app.url(port)} (Ctrl+C to stop)")  # stamped, as the log's lines
     try:
         app.serve(port, open_browser=not args.no_browser, until_quiet=QUIET_SECONDS if args.until_quiet else None,
                   stop=ending)

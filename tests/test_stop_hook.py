@@ -11,6 +11,7 @@ Stand-in plugins and an app that is never started: nothing is served, no port is
 (conftest's no_outside fails a test that does)."""
 from __future__ import annotations
 
+import re
 import threading
 
 import pytest
@@ -197,8 +198,10 @@ def test_a_job_that_takes_a_cancel_is_asked_to_stop_and_waited_for_before_the_pl
         assert _api(app, "POST", "/api/machines/puller/job", job)[0] == 202 and puller.inside.wait(5)
         app.stop()
         assert events == ["a model: stopped as asked", "told"]  # ended (and what it ran with it) before it is told
-        assert lines == ["platform: puller asked pull as a job (1 argument)",
-                         "platform: puller's pull asked to stop: the platform stops"]
+        assert lines[:2] == ["platform: puller asked pull as a job (1 argument)",
+                             "platform: puller's pull asked to stop: the platform stops"]
+        # 0.42.5 (performance review): the job's end and its time, once it ended
+        assert len(lines) == 3 and re.fullmatch(r"platform: puller's pull ended \(cancelled\): \d+\.\d ms", lines[2])
         # its own record, read as the platform holds it: once it stops no one is shown to be at its page, so the
         # route that reads a job (0.42.2: the page's alone) answers that it stops
         done = app._setups["puller"].describe()
@@ -206,7 +209,7 @@ def test_a_job_that_takes_a_cancel_is_asked_to_stop_and_waited_for_before_the_pl
         assert _api(app, "GET", "/api/machines/puller/job") == (503, {"error": STOPPING})
         assert "pull asked to stop" in [r["what"] for r in app.traffic.recent() if r["to"] == "puller"]
         app.stop()  # a second stop: the first's end (0.35.0), nothing asked, waited for or told again
-        assert events == ["a model: stopped as asked", "told"] and len(lines) == 2
+        assert events == ["a model: stopped as asked", "told"] and len(lines) == 3  # (its end, timed: 0.42.5)
     finally:
         puller.go.set()
 

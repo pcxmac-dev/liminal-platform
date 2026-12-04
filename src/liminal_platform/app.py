@@ -660,8 +660,9 @@ class Setup:
     # runs, since when and whether it can be stopped, and how it ended; its lines and its answer are its page's alone
     STATE = ("machine", "action", "steps", "running", "startedAt", "ok", "cancels", "cancelling", "cancelled")
 
-    def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None):
+    def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None, log=None):
         self.machine = machine
+        self.log = log  # its end and its time said there (0.42.5: `platform: NAME's ACTION ended (ok): 123.4 ms`)
         self.action = action
         self.steps = tuple(steps) if steps else None
         self.call = call  # (log) -> the hook's answer, for a hook asked as a job; let go once it has run (below)
@@ -705,11 +706,18 @@ class Setup:
         with self._ending:  # from here on a cancel is refused (cancel): it was cancelled when one had been asked
             self.ended = True
             self.stopped = self.cancelling
+        took = (time.perf_counter() - began) * 1000
+        ok = self.error is None and all(d.get("ok") is not False for d in self.done or [] if isinstance(d, dict))
         if self.traffic is not None:
-            ok = self.error is None and all(d.get("ok") is not False for d in self.done or [] if isinstance(d, dict))
             how = "" if ok else ": cancelled" if self.stopped else ": it failed"
             self.traffic.record(self.by, self.machine.name, "change", f"{self.action} ended{how}",
-                                (time.perf_counter() - began) * 1000, ok or self.stopped)  # asked to stop: no failure
+                                took, ok or self.stopped)  # asked to stop: no failure
+        if self.log is not None:  # for performance review (0.42.5): every job's time in the platform's log
+            how = "ok" if ok else "cancelled" if self.stopped else "failed"
+            try:
+                self.log(f"platform: {self.machine.name}'s {self.action} ended ({how}): {took:.1f} ms")
+            except Exception:  # noqa: BLE001 - a log that fails changes nothing of the job
+                pass
         self.output.finish()  # its end told to whoever waits on its lines (start_hook_job, the panel's next read)
 
     @property
@@ -2197,7 +2205,7 @@ class PlatformApp(Platform):
             current = self._setups.get(name)
             if current is not None and current.running:
                 raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
-            setup = Setup(m, steps, action, self.traffic, self.NAME)
+            setup = Setup(m, steps, action, self.traffic, self.NAME, log=self.log)
             self._setups[name] = setup
             self.traffic.own(m, name)
             setup.thread.start()  # running before the lock goes: a second ask sees it busy (0.19.0)
@@ -2227,7 +2235,8 @@ class PlatformApp(Platform):
             current = self._setups.get(name)
             if current is not None and current.running:
                 raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
-            job = Setup(m, None, hook, self.traffic, self.NAME, call=lambda log: m.ask(hook, *args, log=log))
+            job = Setup(m, None, hook, self.traffic, self.NAME, call=lambda log: m.ask(hook, *args, log=log),
+                        log=self.log)
             self._setups[name] = job
             self.traffic.own(m, name)
             job.thread.start()  # running before the lock goes: a second ask sees it busy
