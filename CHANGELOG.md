@@ -10,6 +10,11 @@ stamped too. Timed: serve's plugins attached and its Databases section served; a
 update, a hook) says its end and time, `platform: NAME's ACTION ended (ok|failed|cancelled): 123.4 ms`, from the
 perf_counter it kept for the traffic alone.
 
+The review's fixes: `cli.py` falls back to stand-ins for `install_logs`, `timed` and `console` beside a liminal-libs
+older than 1.115.0, so the platform still starts; the tests record each `install_logs` call, serve's is asserted, and
+serve's plugins-attached timing (and its absence for a command) is checked. A job panel's own lines (a setup's or a
+hook's steps) stay bare for now: stamping them is the user's decision 2, and the tests that read them bind ports.
+
 ## 0.42.4 (2026-12-01)
 
 A service change planned from a page that loaded while its container plugin could not be read gets the approval

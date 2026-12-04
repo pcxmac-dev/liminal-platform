@@ -13,7 +13,20 @@ import time
 from collections.abc import Callable
 
 from liminal_libs import docker as docker_mod
-from liminal_libs.logs import Logger, console, install as install_logs, timed
+from liminal_libs.logs import Logger
+try:
+    from liminal_libs.logs import console, install as install_logs, timed
+except ImportError:  # a liminal-libs before 1.115.0 (its floor): the platform still starts, its steps untimed
+    from contextlib import nullcontext as _nullcontext
+
+    def install_logs(source, log=None):  # noqa: D103 - nothing installed
+        return None
+
+    def timed(log, label, clock=None):  # noqa: D103 - nothing measured
+        return _nullcontext()
+
+    def console(source):  # noqa: D103 - printed as before
+        return lambda msg: print(msg, flush=True)
 
 from . import __version__
 from .app import PlatformApp, as_the_page, facts, platform_dir

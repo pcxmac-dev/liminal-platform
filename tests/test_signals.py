@@ -263,7 +263,7 @@ class Platform:
     (1, "platform: SIGHUP came (its terminal closed: nothing more is printed, its log keeps the rest): "
         "the server ends"),
 ])
-def test_the_serve_command_ends_by_a_signal_and_stops_the_platform(monkeypatch, capsys, number, said):
+def test_the_serve_command_ends_by_a_signal_and_stops_the_platform(monkeypatch, capsys, number, said, installed_logs):
     signals, quiet = Signals(), Quiet()
     platform = Platform(signals, number)
     monkeypatch.setattr(cli, "_app", lambda log=print, once=True: platform)
@@ -273,6 +273,7 @@ def test_the_serve_command_ends_by_a_signal_and_stops_the_platform(monkeypatch, 
     port, browser, until_quiet, stop = platform.served
     assert (port, browser, until_quiet) == (8775, False, None) and isinstance(stop, cli.Ending)
     assert platform.stops == 1  # the serve's own stop; the command's sees it stopped (0.35.0: once)
+    assert [(source, log.source) for source, log in installed_logs] == [("platform", "platform")]  # records stamped
     assert platform.nodes == 1  # 0.36.0: the Databases section's node, once, before the page
     import re
 
@@ -302,3 +303,25 @@ def test_silence_sends_what_is_written_to_a_stream_nowhere(tmp_path):
     finally:
         os.close(fd)
     assert path.read_bytes() == b"before\n"
+
+
+
+def test_serves_plugins_are_timed_in_its_log_and_a_commands_are_not(monkeypatch):
+    """The log-timestamps review (M3): serve's start says how long its plugins took to attach; a command that
+    answers and ends (`once`) logs no such line."""
+    import re
+
+    class _App:
+        def __init__(self, log=print, once=True):
+            self.log = log
+
+        def attach_plugins(self):
+            return []
+
+    monkeypatch.setattr(cli, "PlatformApp", _App)
+    said = []
+    cli._app(said.append, once=False)
+    assert len(said) == 1 and re.fullmatch(r"platform: plugins attached: \d+\.\d ms", said[0])
+    said.clear()
+    cli._app(said.append, once=True)
+    assert said == []
