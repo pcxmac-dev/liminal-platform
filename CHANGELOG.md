@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.42.7 (2026-12-04)
+
+The containers a failed update set aside are shown with their service and removed one at a time (T37d; the T37c
+review's m5; liminal-libs 1.116.5, its floor now). An update whose new container never answered and whose log could not
+be kept sets that container aside, stopped, with its log (`…-failed-<UTC>`), and the service runs the one before. Each
+failed update left one more, unseen on this page, and only a Remove… of the whole service took them away.
+
+- The library now gives them on the service plugin's page: a Set aside table (the service, the container, when it was
+  set aside, its state) with a Remove… of each, a confirmed change (danger) planned by its container plugin
+  (`service_change remove_aside`: its log kept first, the service left as it runs) and approved in the approval dialog,
+  as every service change; and, on its container plugin's page, a note beside the service's state naming them.
+- The page draws both as it draws every plugin's tables and forms (a cell's form button, the form's confirm): nothing of
+  platform.js changed, and no page script was run for it. `service_change` is the page's alone (the service plugin's
+  PAGE_ONLY_HOOKS), so the platform refuses it (401) to a program on this machine and to a browser not signed in.
+- Tests: tests/test_set_aside.py (the library's ServiceWorld, then its plugins held by the platform: GET
+  /api/machines/{name} gives the table, the form and the note; the Remove… asked over HTTP is refused unless a person is
+  signed in at the page, and then answers its plan to approve, nothing removed). Skipped beside a library older than
+  1.116.5; with the library's change undone it fails (Desktop/planning/logs/2026-12-04/t37d/build-tests.log).
+
 ## 0.42.6 (2026-12-04)
 
 On liminal-libs 1.116.1 (D23's T37 and its review fixes; its floor now): each process writes its own file of records
