@@ -18,6 +18,8 @@ failed update left one more, unseen on this page, and only a Remove… of the wh
   /api/machines/{name} gives the table, the form and the note; the Remove… asked over HTTP is refused unless a person is
   signed in at the page, and then answers its plan to approve, nothing removed). Skipped beside a library older than
   1.116.5; with the library's change undone it fails (Desktop/planning/logs/2026-12-04/t37d/build-tests.log).
+- tests/test_libs_floor.py (the T37d verify's S19): the floor itself, read from pyproject.toml, is at least 1.116.5, as
+  the plugins' tests hold theirs; with the floor it had (1.116.1) it fails (fix2-undo.log).
 
 ## 0.42.6 (2026-12-04)
 
