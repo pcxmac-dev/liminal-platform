@@ -912,10 +912,11 @@ CALLS = {
                    "through which the instances you add are kept")}}
 ATTRIBUTES = {  # read or looked up, never called (KIND: which of CALLS' kinds it is; chosen: whether it has installs to
     # choose from, looked up before an update, which it then checks itself; 0.34.0: RPC_HOOK, the hook its route's
-    # requests are handed to, and the two words of who may ask a hook)
+    # requests are handed to, and the two words of who may ask a hook; 0.43.0, T43: LOG_HOOKS, its hooks whose answer is
+    # a log's lines, asked for the admin alone, and `log`, its emitter, what the platform asks of it runs inside)
     "machine": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "SECTION", "STEPS", "TABS", "JOB_HOOKS",
                 "keys", "apis", "api", "app", "login", "user", "distribution_name", "chosen", "GROUP",
-                "CANCEL_HOOKS", "RPC_HOOK", "PLUGIN_ONLY_HOOKS", "PAGE_ONLY_HOOKS", "NEEDS"),
+                "CANCEL_HOOKS", "RPC_HOOK", "PLUGIN_ONLY_HOOKS", "PAGE_ONLY_HOOKS", "NEEDS", "LOG_HOOKS", "log"),
     "assistant": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "vendor", "default_model", "key_names",
                   "keys", "apis", "api", "app", "NEEDS"),
     "database": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "SECTION", "ENGINE", "SERVER", "TABS",

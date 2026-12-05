@@ -24,6 +24,7 @@ fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planni
   plugin that did not stop cleanly or in time, and the Databases section not served as a node are warnings; a fault
   caught in an `except` (the plugins not told of the stop, one that did not stop cleanly, the idle terminals) is an
   error with its traceback.
+- Its Internal API names what it now reads of a plugin: `LOG_HOOKS` and `log` (ATTRIBUTES; test_internal_tab).
 - Tests: tests/test_plugin_records.py (a stand-in plugin and login; no server, no port, no process).
 
 ## 0.42.7 (2026-12-04)
