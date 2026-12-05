@@ -17,6 +17,12 @@ the stop), a plugin never attached (m1), no admin's right handed on to a plugin 
 asks (M2), each leveled failure line at its level (M3), a raise's traceback (m4), a LOG_HOOKS written as one string
 (m6), the route's refusal noted (n3), a job's output written in pieces (n7).
 
+The T43 verify's (Desktop/planning/logs/2026-12-05/t43/verify.md), at the end: a terminal's title, what a plugin
+shares and an assistant's validity each in its emitter (not blocking 1, the verify's probe); a plugin's instances, its
+not_for_here, its api_facts and its detach in its emitter (blocking 2); a line a job gives by log(line) one record, and
+a line written in pieces held TEE_HELD at the most (not blocking 2); a blank line a job writes no record (not blocking
+9).
+
 Stand-ins: a plugin, the login (conftest's PersonLogin, and an admin's here); nothing is served, no port is opened, no
 process is started (conftest's no_outside). Every folder is the test's own; the process's Terminal is ended after each
 test."""
@@ -719,3 +725,197 @@ def test_each_failure_line_is_written_at_its_level(folder, monkeypatch, site):
         assert all(exc in r.get("exc", "") and "Traceback" in r["exc"] for r in got), got
     else:
         assert all("exc" not in r for r in got), got
+
+
+# -- the T43 verify's: the wraps no test caught undone (not blocking 1, its probe), and blocking 2 --------------------
+class _Out:
+    end = 0
+
+
+class FakeTerm:
+    """A stand-in terminal: no process."""
+
+    def __init__(self, argv, title):
+        self.argv, self.title, self.closed, self.output, self.seen = argv, title, False, _Out(), time.monotonic()
+
+    @property
+    def alive(self):
+        return not self.closed
+
+    def read(self, since=0, wait=0.0):
+        return {"text": "", "from": 0, "offset": 0, "alive": self.alive, "title": self.title}
+
+    def write(self, data):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class Titled(MachinePlugin):
+    name, title, about, api, order = "gate", "A gate", "a stand-in with a terminal", "2.2", 930
+    HOOKS = (*MachinePlugin.HOOKS, "terminal")
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def terminal(self, user=None):
+        return ["a-shell-of-the-tests"]
+
+    def terminal_title(self):
+        logbook.CURRENT("probe: its terminal's title made")
+        return "a title of the tests"
+
+
+class Helper:
+    """An assistant's stand-in: not served, its keys set, its free note said; each logs."""
+
+    name, title, key_names = "helper", "A helper", ("HELPER_API_KEY",)
+
+    def served(self, settings):
+        logbook.CURRENT("probe: served asked")
+        return False
+
+    def keys_set(self, settings):
+        logbook.CURRENT("probe: keys_set asked")
+        return True
+
+    def free_note(self, settings):
+        logbook.CURRENT("probe: free_note asked")
+        return "its plan has no API access (the tests')"
+
+
+def _probe_lines(where) -> list:
+    return sorted({(r["source"], r["msg"]) for r in recs(where) if str(r.get("msg", "")).startswith("probe:")})
+
+
+def test_a_terminals_title_is_made_inside_its_plugins_emitter(folder):
+    gate = Titled()
+    app = PlatformApp(log=lambda m: None, machines={"gate": gate}, assistants={}, terminal=FakeTerm)
+    try:
+        assert app.open_terminal("gate")["title"] == "a title of the tests"
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    assert _probe_lines(folder) == [("plugin-gate", "probe: its terminal's title made")]
+
+
+def test_what_a_plugin_shares_is_read_inside_its_emitter(folder):
+    gate = Titled()
+    app = PlatformApp(log=lambda m: None, machines={"gate": gate}, assistants={})
+
+    def shared(p, tabs=None):
+        logbook.CURRENT("probe: what it shares read")
+        return {"base": "a stand-in's"}
+
+    app.plugin_internal = shared
+    try:
+        assert app.internal_card(gate)["internal"]["base"] == "a stand-in's"
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    assert _probe_lines(folder) == [("plugin-gate", "probe: what it shares read")]
+
+
+def test_an_assistants_validity_is_read_inside_its_emitter(folder):
+    helper = Helper()
+    app = PlatformApp(log=lambda m: None, machines={}, assistants={"helper": helper}, settings=lambda: {})
+    try:
+        assert app.assistant_validity(helper) == (False, "its plan has no API access (the tests')")
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    assert _probe_lines(folder) == [("plugin-helper", "probe: free_note asked"),
+                                    ("plugin-helper", "probe: keys_set asked"),
+                                    ("plugin-helper", "probe: served asked")]
+
+
+class Resid(MachinePlugin):
+    """A stand-in whose instances(), not_for_here(), api_facts() and detach() each log a line (the verify's VP1)."""
+
+    name, title, about, api, order = "resid", "A resid", "a stand-in", "2.2", 990
+
+    def present(self):
+        return True
+
+    def status(self):
+        logbook.CURRENT("resid: its status")
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def instances(self):
+        logbook.CURRENT("resid: its instances")
+        return ()
+
+    def not_for_here(self):
+        logbook.CURRENT("resid: why it is not for here")
+        return ""
+
+    def api_facts(self):
+        logbook.CURRENT("resid: what it learned of its APIs")
+        return {}
+
+    def detach(self):
+        logbook.CURRENT("resid: it is let go")
+        return super().detach()
+
+
+def test_its_instances_not_for_here_api_facts_and_detach_run_inside_its_emitter(folder, monkeypatch):
+    """The T43 verify's blocking 2: the reads a status and the instances make of a plugin, and its detach (the
+    platform's switch turned off lets it go through liminal-libs' App.detach), are its records, not the platform's."""
+    from liminal_libs.sources.apis import Api, Link
+
+    api = Api(name="Stand-in API", maker="Stand-in", about="What the stand-in offers.", kind="rest",
+              base="https://api.example.org/v1", links=(Link("Reference", "https://docs.example.org/api",
+                                                             "reference"),), verified="2026-12-05")
+    monkeypatch.setattr(Resid, "apis", (api,), raising=False)
+    p = Resid()
+    app = PlatformApp(log=lambda m: None, machines={"resid": p}, assistants={})
+    app.attach(p)
+    try:
+        assert _api(app, "GET", "/api/machines/resid")[0] == 200
+        assert _api(app, "GET", "/api/instances")[0] == 200
+        with app_module._asked_by(None):
+            assert app.detach("resid") is True
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = sorted({(r["source"], r["msg"]) for r in recs(folder) if r["msg"].startswith("resid:")})
+    assert {m for _, m in got} == {"resid: its status", "resid: its instances", "resid: why it is not for here",
+                                   "resid: what it learned of its APIs", "resid: it is let go"}, got
+    assert all(src == "plugin-resid" for src, _ in got), got
+
+
+# -- the T43 verify's not blocking 2 and 9: a job's output, teed -------------------------------------------------------
+def test_a_line_a_job_gives_by_log_is_one_record(folder):
+    """n7's guard: the library's Output.__call__ writes its line through write, which tees; the line is one record."""
+    logbook.terminal_start(logbook.Identity("app-platform", "app"))
+    out = app_module.job_output(logbook.emitter_for("plugin-vq", kind="plugin"))
+    out("a step's line")
+    out.write("written text\n")
+    out.finish()
+    assert logbook.terminal_end()
+    assert [r["msg"] for r in recs(folder) if r["source"] == "plugin-vq"] == ["a step's line", "written text"]
+
+
+def test_a_line_written_in_pieces_is_held_up_to_its_bound():
+    heard = []
+    out = app_module.job_output(heard.append)
+    piece = "x" * (app_module.TEE_HELD // 2 + 1)
+    out.write(piece)
+    assert heard == []
+    out.write(piece)  # past TEE_HELD, no line end yet: given as it is, nothing held
+    assert heard == [piece * 2] and out._tee_held == ""
+    out.write("then its end\n")
+    out.finish()
+    assert heard == [piece * 2, "then its end"]
+
+
+def test_a_blank_line_a_job_writes_is_no_record():
+    heard = []
+    out = app_module.job_output(heard.append)
+    out.write("one\n\n  \r\ntwo\n")
+    out.finish()
+    assert heard == ["one", "two"]

@@ -32,11 +32,17 @@ fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planni
 The T43 review's fixes (Desktop/planning/logs/2026-12-05/t43/review.md; Q1 to Q4 taken as recommended; the checks in
 fix-undo.log beside it; tests/test_plugin_records.py):
 
-- **M1: every call into a plugin runs inside its emitter** (`_inside`, design §1.2): beside an ask and a job, an
-  agent's request (`rpc`: an MCP server an agent's first tool call starts is the MCP plugin's, as from its page), its
-  status and whether it is there, a check, a settings change, its terminal and that terminal's title, what it shares
-  (its Internal API), an assistant's validity, and the stop (a plugin not attached here, told by its `app_stopping`;
-  one attached is stopped by liminal-libs' `Plugin.signal`, inside its own).
+- **M1: the platform's calls into a plugin run inside its emitter** (`_inside`, design §1.2): beside an ask and a
+  job, an agent's request (`rpc`: an MCP server an agent's first tool call starts is the MCP plugin's, as from its
+  page), its status and whether it is there, a check, a settings change, its terminal and that terminal's title, what
+  it shares (its Internal API), an assistant's validity (`served`, `keys_set`, `free_note`), and the stop (a plugin
+  not attached here, told by its `app_stopping`; one attached is stopped by liminal-libs' `Plugin.signal`, inside its
+  own). With the T43 verify's blocking 2: its instances (`instances()`, asked through liminal_libs.docker.instances:
+  `_Within`), its own words of why it is not for this machine (`not_for_here()`: `_own_words`, for its needs and its
+  status) and what it learned of its APIs (`api_facts()`: `api_card`); its attach and its detach (when it is turned
+  off) are liminal-libs' `App.attach` and `App.detach`, each inside its emitter (1.118.0). Left outside it: its
+  `interface()`, read for the hooks it offers (the library's description of it, no work of its own), and the shell's
+  `liminal-platform machine NAME setup|run|instances`, which calls the plugin in the shell's own process.
 - **m1:** a plugin never attached (enabled, not valid yet: its first setup) is given `plugin-<name>`'s emitter all the
   same (`emitter_of`), so its setup's records are its own, not the platform's.
 - **m2:** nothing a plugin asks inside the admin's request has the admin's right (`_ADMIN` off inside every call).
@@ -48,6 +54,17 @@ fix-undo.log beside it; tests/test_plugin_records.py):
 - **m6:** a LOG_HOOKS written as one string (`"log_of"`, a missed comma) is that hook, not its characters.
 - **n3:** the route's 403 for a log hook is noted in who talks to whom. **n7:** text a job writes to its output
   (`Output.write`) is teed too, a record a line, the end of a line not ended yet held until its end or the job's.
+
+The T43 verify's fixes (Desktop/planning/logs/2026-12-05/t43/verify.md; the checks in fix2-undo.log beside it;
+tests/test_plugin_records.py):
+
+- **Blocking 2:** a plugin's `instances()`, `not_for_here()` and `api_facts()` run inside its emitter, and so does
+  its detach, with liminal-libs 1.118.0 (named in the M1 line above).
+- **Not blocking 1 and 2:** tests that fail undone for a terminal's title, what a plugin shares and an assistant's
+  validity inside its emitter (the verify's probe), for a line a job gives by `log(line)` being one record (the
+  library's `Output.__call__` writes it through `write`, which is not teed again), and for a line written in pieces
+  held TEE_HELD characters at the most.
+- **Not blocking 9:** a blank line a job writes (`Output.write`) is no record, as the library's children leave one out.
 
 ## 0.42.7 (2026-12-04)
 

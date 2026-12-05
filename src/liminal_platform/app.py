@@ -140,6 +140,18 @@ def say(log, level: str, text: str) -> None:
         pass
 
 
+class _Within:
+    """A plugin as liminal_libs.docker.instances asks it (0.43.0, the T43 verify's blocking 2): its name, and its
+    instances() asked inside its emitter (`inside`: PlatformApp._inside), so what it logs there is its record."""
+
+    def __init__(self, m, inside):
+        self.m, self.name, self._inside = m, getattr(m, "name", ""), inside
+
+    def instances(self):
+        with self._inside(self.m):
+            return self.m.instances()
+
+
 _TEED: dict = {}  # job_output's class for each output class (the library's Output, or a test's stand-in for an older)
 
 
@@ -176,7 +188,8 @@ def job_output(echo=None):
                         lines, held = [*lines, held], ""
                     self._tee_held = held
                 for line in lines:
-                    say(self._echo, "info", line.rstrip("\r"))
+                    if line.strip():  # (a blank line is no record, as the library's children leave one out)
+                        say(self._echo, "info", line.rstrip("\r"))
 
             def finish(self) -> None:
                 with self._teeing:
@@ -1435,13 +1448,19 @@ class PlatformApp(Platform):
         if own is None:
             with self._lock:
                 elsewhere = self._elsewhere.get(p.name, "")
-            own = "; ".join(w for w in (needs_mod.own_words(p), elsewhere) if w)
+            own = "; ".join(w for w in (self._own_words(p), elsewhere) if w)
         answer = needs_mod.judge(rows, read, own=own, plugins=self.plugin_states() if "plugin" in kinds else None,
                                  internet=self.internet_rule(), offline=self.offline() if "internet" in kinds else None,
                                  declared=needs_mod.says(p))
         with self._lock:
             self._needs[p.name] = answer
         return answer
+
+    def _own_words(self, p) -> str:
+        """Why it is not for this machine in its own words (needs.own_words: its not_for_here()), asked inside its
+        emitter (0.43.0, the T43 verify's blocking 2)."""
+        with self._inside(p):
+            return needs_mod.own_words(p)
 
     def needs_of(self, plugin_or_name, fresh: bool = False) -> dict:
         """A plugin's needs judged against this machine: any plugin of the platform, attached or not (LookupError for
@@ -1787,9 +1806,11 @@ class PlatformApp(Platform):
         return out
 
     def instances(self) -> list[dict]:
+        """The Docker instances there are (liminal_libs.docker.instances), each enabled plugin's whose needs are not
+        unmet asked inside its emitter (0.43.0, the T43 verify's blocking 2: _Within)."""
         off = self.disabled()
-        return [i.describe() for i in docker_mod.instances(machines=[
-            m for n, m in self.machines().items() if n not in off and self._judged(m).get("met") is not False])]
+        mine = [m for n, m in self.machines().items() if n not in off and self._judged(m).get("met") is not False]
+        return [i.describe() for i in docker_mod.instances(machines=[_Within(m, self._inside) for m in mine])]
 
     def status(self) -> dict:
         machines = {n: self.machine_status(m) for n, m in self.machines().items()}
@@ -1883,7 +1904,7 @@ class PlatformApp(Platform):
         asked = False  # whether its own status was asked: only then can it change what its status said before
         if not on:  # asked nothing
             status = {"present": None, "summary": "disabled: the platform asks it nothing"}
-        elif unmet and answer.get("sort") == "machine" and not (needs_mod.own_words(m) or held_words):
+        elif unmet and answer.get("sort") == "machine" and not (self._own_words(m) or held_words):
             status = {"present": None, "summary": f"not for this machine: {answer.get('why')}"}
         elif unmet and answer.get("sort") == "machine":  # its own words, or its status said so before: asked again
             status, asked = self._status_of(m), True
@@ -1894,7 +1915,7 @@ class PlatformApp(Platform):
         elsewhere = held_words
         if asked:
             elsewhere = ""
-            if status.get("applies") is False and not needs_mod.own_words(m):
+            if status.get("applies") is False and not self._own_words(m):
                 elsewhere = str(status.get("why") or status.get("problem") or status.get("summary") or "not for this machine")
         with self._lock:
             changed = self._elsewhere.get(m.name, "") != elsewhere
@@ -1949,7 +1970,11 @@ class PlatformApp(Platform):
             declared = apis_mod.as_dicts(getattr(p, "apis", ()) or ())
         except Exception:  # noqa: BLE001 - a declaration that cannot be read: the page says it declares none
             declared = []
-        return {"pluginApi": str(getattr(p, "api", "") or ""), "apis": declared, "apiFacts": apis_mod.facts_of(p) if declared and live else {}}
+        learned = {}
+        if declared and live:
+            with logbook.use(emitter_of(p)):  # (0.43.0, the T43 verify's blocking 2: its api_facts in its emitter)
+                learned = apis_mod.facts_of(p)
+        return {"pluginApi": str(getattr(p, "api", "") or ""), "apis": declared, "apiFacts": learned}
 
     # -- what a plugin shares with the platform, and what the platform shares itself (0.32.0; liminal-libs 1.63.0's
     # internal.py; the user, 2026-11-16: "the internal api is for interfaces the plugin shares with the rest of the
@@ -2228,7 +2253,10 @@ class PlatformApp(Platform):
         """Around every call into a plugin (0.43.0, the T43 review's M1; design §1.2: "The app sets it around every
         call into a plugin"): its emitter current, so what it logs, and what a child it starts there prints, are its
         records. Asked by name and as a job (ask, Setup), its status, its presence, a check, an agent's request (rpc),
-        a settings change, its terminal and its title, what it shares, an assistant's validity, and the stop."""
+        a settings change, its terminal and its title, what it shares, an assistant's validity, and the stop; and (the
+        T43 verify's blocking 2) its instances (_Within), its own words of why it is not for here (_own_words) and what
+        it learned of its APIs (api_card). Its detach (its switch turned off) is liminal-libs' App.detach, in its own
+        emitter too."""
         return logbook.use(self._emitter(m))
 
     def is_admin(self, handler) -> bool:
