@@ -62,7 +62,7 @@ class Teller(MachinePlugin):
     name, title, about, api, order = "teller", "A teller", "a stand-in that logs", "2.2", 950
     HOOKS = (*MachinePlugin.HOOKS, "tell", "work", "log_of")
     READ_HOOKS = ("log_of",)
-    JOB_HOOKS = ("work",)
+    JOB_HOOKS = ("work", "log_of")  # (log_of too: a plugin that names it so is refused all the same)
     LOG_HOOKS = ("log_of",)
 
     def __init__(self):
@@ -88,7 +88,7 @@ class Teller(MachinePlugin):
         logbook.CURRENT.warn("a warning of the setup's own")
         return [{"step": "one", "ok": True}, {"step": "two", "ok": False, "said": "no room left"}]
 
-    def log_of(self, name):
+    def log_of(self, name, log=None):
         self.read += 1
         return {"said": "its log", "ok": True, "lines": [f"{name}: a line"]}
 
@@ -183,7 +183,8 @@ def test_the_admin_reads_a_log_hook_and_no_plugin_and_no_job_does(folder, person
     assert refused.value.status == 403 and teller.read == 1
     status, out = _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "log_of",
                                                                  "args": ["default"]})
-    assert status == 400 and teller.read == 1  # (never as a job: its lines would be any reader's of the job)
+    assert status == 400 and teller.read == 1 and "teller" not in app._setups  # (never as a job: its lines
+    # would be any reader's of the job, though the plugin names it among its JOB_HOOKS)
     assert app_module.log_hooks(teller) == ("log_of",) and app_module.log_hooks(object()) == ()
 
 
