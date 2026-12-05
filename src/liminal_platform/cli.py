@@ -174,7 +174,9 @@ def serve_databases(app) -> None:
         with timed(app.log, "platform: its Databases section served"):
             app.serve_databases()
     except Exception as e:  # noqa: BLE001 - the page works without the node
-        app.log(f"platform: its Databases section is not served as a node: {type(e).__name__}: {e}")
+        from .app import say  # (0.43.0, T43: a failure line, a warning)
+
+        say(app.log, "warn", f"platform: its Databases section is not served as a node: {type(e).__name__}: {e}")
 
 
 def cmd_serve(args) -> int:

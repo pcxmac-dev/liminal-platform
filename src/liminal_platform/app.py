@@ -25,6 +25,7 @@ user's "Rename it")."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import itertools
 import json
 import math
@@ -41,7 +42,7 @@ from http import HTTPStatus
 from pathlib import Path
 
 from liminal_libs import docker as docker_mod
-from liminal_libs import layout, lifecycle
+from liminal_libs import layout, lifecycle, logbook
 from liminal_libs import facts as facts_mod  # this machine's facts, read without sending anything (liminal-libs 1.103.0)
 from liminal_libs import needs as needs_mod  # what a plugin needs of the machine, and its judgement (1.103.0)
 from liminal_libs import proc as proc_mod  # whether a process of the ledger still runs (_busy)
@@ -68,6 +69,56 @@ try:  # who asks a hook, handed over in so many words (liminal-libs 1.66.0's app
 except ImportError:  # an older library hands no asker over: the platform's own gates read the two words themselves
     asking_mod = None
 PAGE = getattr(asking_mod, "PAGE", "page")  # the asker of a request from the page, and of a job it started
+
+# 0.43.0 (D23 N10 (a), T43; Desktop/planning/logs/2026-12-03/net-logging/design-v2-final.md): a plugin's hooks whose
+# answer is a log's lines (its LOG_HOOKS, liminal-libs 1.118.0: a model server's log_of) are the admin's alone (Q7:
+# only the admin reads logs): asked only for the login's admin, its secret user signed in at this page
+ADMIN_ONLY = ("a log's lines are shown to the platform's admin only (its login's secret user, signed in at this "
+              "page: D23 Q7); sign in as the admin to see them")
+_ADMIN = contextvars.ContextVar("liminal_platform_admin", default=False)  # set by the page's route for the admin
+
+
+def log_hooks(m) -> tuple:
+    """The hooks of a plugin whose answer is a log's lines (LOG_HOOKS, liminal-libs 1.118.0): the admin's alone. None
+    with an older library, or a declaration that cannot be read."""
+    try:
+        return tuple(h for h in (getattr(m, "LOG_HOOKS", ()) or ()) if isinstance(h, str))
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def emitter_of(m):
+    """A plugin's emitter (D23 §1.2, T43: `plugin-<name>`, the one its app gave it as it attached), for what the
+    platform asks of it: what it logs, and what its children print, are its records. None for one that has none."""
+    own = getattr(m, "log", None)
+    return own if isinstance(own, logbook.Emitter) else None
+
+
+def say(log, level: str, text: str) -> None:
+    """`text` at `level` (D23 §5.3, T43: a failure line is a warning or an error, said so where it is written,
+    never guessed from its words) when `log` is an emitter; any other callable is given the text, as before. Never
+    raises: a line that cannot be written changes nothing."""
+    if log is None:
+        return
+    try:
+        said = getattr(log, level, None) if logbook.is_emitter(log) else None
+        (said if callable(said) else log)(text)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class JobOutput(Output):
+    """A job's output (0.43.0, T43): each line its work gives it (`log(line)`, a setup's step, an install's lines) is
+    also its plugin's record at info (`echo`, the plugin's emitter), as it is shown on the page."""
+
+    def __init__(self, echo=None):
+        super().__init__()
+        self._echo = echo
+
+    def __call__(self, line: str) -> None:
+        super().__call__(line)
+        if self._echo is not None:
+            say(self._echo, "info", line)
 try:  # a preference read and kept through the login, the file the fallback (liminal-libs 1.88.0; Monday list item 21)
     from liminal_libs.apps.authorization import keep as keep_setting, keeps as keeps_settings, recall as recall_setting
 except ImportError:  # an older library: plugins.json alone, as before
@@ -669,7 +720,8 @@ class Setup:
         self.hooked = call is not None  # a hook asked as a job, said after its call is let go
         self.answer = None  # that answer, once it is in
         self.refused: HookRefused | None = None  # its refusal before its first line, naming what accepts it (an ask's)
-        self.output = Output()
+        self.emitter = emitter_of(machine)  # 0.43.0 (T43): its plugin's; its lines and its records go there
+        self.output = JobOutput(self.emitter)
         self.done: list[dict] | None = None
         self.error: str | None = None
         self.started = time.time()
@@ -683,6 +735,10 @@ class Setup:
         self.stopped = False  # a cancel had been asked when its work ended: it was cancelled
 
     def _run(self) -> None:
+        with logbook.use(self.emitter):  # 0.43.0 (T43): what the plugin logs, its own
+            self._work()
+
+    def _work(self) -> None:
         began = time.perf_counter()
         try:
             if self.call is not None:  # kept as JSON can say it (it is shown with the plugin's status): never a value it cannot
@@ -712,12 +768,18 @@ class Setup:
             how = "" if ok else ": cancelled" if self.stopped else ": it failed"
             self.traffic.record(self.by, self.machine.name, "change", f"{self.action} ended{how}",
                                 took, ok or self.stopped)  # asked to stop: no failure
+        if self.emitter is not None and not ok and not self.stopped:  # 0.43.0 (T43): its failures, its records
+            if self.error is not None:
+                say(self.emitter, "error", f"{self.action} failed: {self.error}")
+            for d in self.done or []:
+                if isinstance(d, dict) and d.get("ok") is False:
+                    why = d.get("said") or d.get("detail") or ""
+                    step = d.get("step", "?")
+                    say(self.emitter, "warn", f"{self.action}: {step} failed" + (f": {why}" if why else ""))
         if self.log is not None:  # for performance review (0.42.5): every job's time in the platform's log
             how = "ok" if ok else "cancelled" if self.stopped else "failed"
-            try:
-                self.log(f"platform: {self.machine.name}'s {self.action} ended ({how}): {took:.1f} ms")
-            except Exception:  # noqa: BLE001 - a log that fails changes nothing of the job
-                pass
+            say(self.log, "warn" if how == "failed" else "info",  # (0.43.0: a failure a warning)
+                f"platform: {self.machine.name}'s {self.action} ended ({how}): {took:.1f} ms")
         self.output.finish()  # its end told to whoever waits on its lines (start_hook_job, the panel's next read)
 
     @property
@@ -1829,7 +1891,7 @@ class PlatformApp(Platform):
                 said = p.name in self._unsaid
                 self._unsaid.add(p.name)
             if not said:
-                self.log(f"platform: what {p.name} shares could not be read: {type(e).__name__}: {e}")
+                say(self.log, "warn", f"platform: what {p.name} shares could not be read: {type(e).__name__}: {e}")
             title = str(getattr(p, "title", "") or p.name)
             return {"internal": None,
                     "internalError": f"What {title} shares with the platform could not be read: the platform's log "
@@ -1985,6 +2047,9 @@ class PlatformApp(Platform):
             if words:
                 self.traffic.record(caller, name, "ask", f"{hook}: refused", 0.0, False)
                 raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
+            if hook in log_hooks(m) and not _ADMIN.get():  # 0.43.0 (N10 (a), T43): the admin's at the page alone
+                self.traffic.record(caller, name, "ask", f"{hook}: refused", 0.0, False)
+                raise HookRefused(HTTPStatus.FORBIDDEN, ADMIN_ONLY, ADMIN_ONLY)
             askable = self.asks(m)
             # a hook left out of asks only for being another plugin's; never one the platform asks by no name (its
             # setup, its settings, a scan, a command, the hook its route hands the requests to)
@@ -1999,7 +2064,8 @@ class PlatformApp(Platform):
                     many = f" ({len(args)} argument{'' if len(args) == 1 else 's'})" if args else ""
                     self.log(f"platform: {name} asked {hook}{many}")
                 try:
-                    with self.traffic.timed(caller, name, "read" if hook in reads else "ask", hook):
+                    with self.traffic.timed(caller, name, "read" if hook in reads else "ask", hook), \
+                            logbook.use(emitter_of(m)):  # 0.43.0 (T43): what it logs (its children too), its own
                         answer = m.ask(hook, *args)
                 except (TypeError, ValueError, LookupError) as e:
                     raise HookRefused(HTTPStatus.BAD_REQUEST, f"{type(e).__name__}: {e}", str(e),
@@ -2061,6 +2127,24 @@ class PlatformApp(Platform):
         it is: no lock is taken here, under whatever its caller holds.)"""
         if self._stopping:
             raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, STOPPING)
+
+    def is_admin(self, handler) -> bool:
+        """Whether the person at the browser of `handler` is the admin of the login the platform holds (0.43.0, D23 N10
+        (a), T43): its secret user, signed in there (liminal-login's is_admin of the session its user_login gives that
+        browser; the charts' log panels ask it the same way, T42). False when the platform holds no login, nobody is
+        signed in there, a user of another login is, or the login cannot say. The session is looked at, never kept
+        alive. Never raises."""
+        try:
+            login = self.login_object()
+            if login is None:
+                return False
+            check, person = getattr(login, "is_admin", None), getattr(login, "user_login", None)
+            if not callable(check) or not callable(person):
+                return False
+            session = getattr(person(handler), "session", None)
+            return session is not None and check(session) is True
+        except Exception:  # noqa: BLE001 - a login that cannot say: no admin
+            return False
 
     def _present(self, handler) -> bool:
         """Whether the person at the browser of `handler` is shown to be there: True only when the platform's login
@@ -2226,7 +2310,7 @@ class PlatformApp(Platform):
         m = self.machine(name)
         self._refuse_disabled(name)
         self._refuse_unmet(m)
-        if hook not in self.asks(m) or hook not in tuple(getattr(m, "JOB_HOOKS", ()) or ()):
+        if hook not in self.asks(m) or hook not in tuple(getattr(m, "JOB_HOOKS", ()) or ()) or hook in log_hooks(m):
             raise Refused(HTTPStatus.BAD_REQUEST, f"{name} runs no {hook!r} as a job")
         if not isinstance(args, list) or len(args) > 16:
             raise Refused(HTTPStatus.BAD_REQUEST, "args is a list of the hook's arguments")
@@ -2321,7 +2405,7 @@ class PlatformApp(Platform):
             try:
                 self._close_idle()
             except Exception as e:  # noqa: BLE001 - the next sweep tries again
-                self.log(f"platform: idle terminals could not be closed: {type(e).__name__}: {e}")
+                say(self.log, "exception", f"platform: idle terminals could not be closed: {type(e).__name__}: {e}")
 
     def _end_sweep(self) -> None:
         """The sweep ended and waited for (stop): nothing of it outlives the platform."""
@@ -2415,7 +2499,7 @@ class PlatformApp(Platform):
             report = self.terminate(lifecycle.Signal.TERM, self.stop_timeout, plugins=False)
             for r in report.get("objects", ()):
                 if r.get("how") == "failed" and r.get("name") in ("jobs", "plugins"):
-                    self.log(f"platform: its {r['name']} could not be ended: {r.get('why')}")
+                    say(self.log, "warn", f"platform: its {r['name']} could not be ended: {r.get('why')}")
 
     def parts(self) -> tuple:
         """What the platform includes besides its login and its plugins, told before them in the frame's terminate
@@ -2439,8 +2523,8 @@ class PlatformApp(Platform):
                 # 0.34.2 (the review of 2026-11-21, item 26): said, not left unsaid. The programs it started (a
                 # setup's or an update's behind wsl.exe or sudo) are not this process's children to end: they may
                 # outlive the platform until the library's jobs take a cancel and end what they started
-                self.log(f"platform: {name}'s {job.action} runs on as the platform stops: it takes no cancel, and "
-                         "what it started may outlive the platform")
+                say(self.log, "warn", f"platform: {name}'s {job.action} runs on as the platform stops: it takes no "
+                                      "cancel, and what it started may outlive the platform")
                 continue
             if not job.cancelling:  # one its page asked to stop already is waited for, not asked again
                 if not job.cancel():
@@ -2453,13 +2537,14 @@ class PlatformApp(Platform):
                 self._asked.wait(deadline - time.monotonic())
             asking = self._asking
         if asking:
-            self.log(f"platform: {asking} ask{'' if asking == 1 else 's'} of its plugins still under way after "
-                     f"{STOP_WAIT_S:g} s: the plugins are told that it stops all the same")
+            say(self.log, "warn", f"platform: {asking} ask{'' if asking == 1 else 's'} of its plugins still under "
+                                  f"way after {STOP_WAIT_S:g} s: the plugins are told that it stops all the same")
         for name, job in asked:
             if job.thread is not threading.current_thread():  # (a job's own hook stopping the platform: not waited for)
                 job.thread.join(max(0.0, deadline - time.monotonic()))
             if job.running:
-                self.log(f"platform: {name}'s {job.action} has not ended {STOP_WAIT_S:g} s after it was asked to stop")
+                say(self.log, "warn", f"platform: {name}'s {job.action} has not ended {STOP_WAIT_S:g} s after it was "
+                                      "asked to stop")
 
     def _tell_stopping(self, sig=lifecycle.Signal.TERM, deadline: float | None = None) -> list[dict]:
         """Each machine plugin told that the platform stops (0.35.0: together, lifecycle.deliver_all): one attached
@@ -2470,7 +2555,8 @@ class PlatformApp(Platform):
         try:
             machines = self.machines()
         except Exception as e:  # noqa: BLE001 - a registry that cannot say: the platform ends all the same
-            self.log(f"platform: its plugins could not be told that it stops: {type(e).__name__}: {e}")
+            say(self.log, "exception",
+                f"platform: its plugins could not be told that it stops: {type(e).__name__}: {e}")
             return []
         sig = lifecycle.Signal.of(sig)
         items = []
@@ -2485,7 +2571,7 @@ class PlatformApp(Platform):
                 if callable(stopping):
                     items.append((name, _Told(name, lambda stopping=stopping: stopping())))
             except Exception as e:  # noqa: BLE001 - one that cannot even say: logged, the rest are still told
-                self.log(f"platform: {name} did not stop cleanly: {type(e).__name__}: {e}")
+                say(self.log, "exception", f"platform: {name} did not stop cleanly: {type(e).__name__}: {e}")
         if not items:
             return []
         together = lifecycle.deadline_in(PLUGINS_DEADLINE_S)
@@ -2495,10 +2581,10 @@ class PlatformApp(Platform):
                                     grace=0.0 if sig is lifecycle.Signal.KILL else self.STOP_GRACE_S)
         for r in out:
             if r.get("how") in ("failed", "refused"):
-                self.log(f"platform: {r['name']} did not stop cleanly: {r.get('why')}")
+                say(self.log, "warn", f"platform: {r['name']} did not stop cleanly: {r.get('why')}")
             elif r.get("how") == "late":
-                self.log(f"platform: {r['name']} did not stop within {PLUGINS_DEADLINE_S:g} s and its grace: "
-                         f"{r.get('why')}")
+                say(self.log, "warn", f"platform: {r['name']} did not stop within {PLUGINS_DEADLINE_S:g} s and its "
+                                      f"grace: {r.get('why')}")
         return out
 
     def api(self, handler, method: str, path: str, query: dict, body: dict | None):
@@ -2636,6 +2722,14 @@ class PlatformApp(Platform):
                     raise Refused(HTTPStatus.BAD_REQUEST, "hook is a hook's name, args a list")
                 try:
                     with self._from_page(handler, m, hook):  # 0.34.0: asked as the page asks (who may ask a hook)
+                        if hook in log_hooks(m):  # 0.43.0 (N10 (a), T43): a log's lines, for the admin alone
+                            if not self.is_admin(handler):
+                                return HTTPStatus.FORBIDDEN, {"error": ADMIN_ONLY, "admin": False}
+                            token = _ADMIN.set(True)
+                            try:
+                                return 200, {"answer": self.ask(name, hook, args)}
+                            finally:
+                                _ADMIN.reset(token)
                         return 200, {"answer": self.ask(name, hook, args)}
                 except HookRefused as e:  # the plugin's words, and what accepts a refusal (a form's second confirmation)
                     return e.status, e.answer()

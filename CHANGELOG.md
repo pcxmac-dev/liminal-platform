@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.43.0 (2026-12-05)
+
+T43 of D23 (Desktop/planning/logs/2026-12-03/net-logging/design-v2-final.md, §1.2, §3.6, §5.3 and N10 (a)): the
+platform's plugins through the Terminal path, on liminal-libs 1.118.0 (its floor now). Each change has a test that
+fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planning/logs/2026-12-05/t43/).
+
+- **What the platform asks of a plugin runs inside the plugin's emitter** (`plugin-<name>`, the one its app gave it as
+  it attached): a hook asked by name (`ask`, from the page or another plugin), its setup and its packages' update, and
+  a hook asked as a job. What it logs is its own record, not the platform's, and so is each line of a child it starts
+  (liminal-libs' children: target `child:<instance>`, at debug).
+- **A job's lines are its plugin's records** (`JobOutput`): each line its work gives the page's panel (a setup's step,
+  an install's lines) is also an info record of its plugin; a step that failed is its warning, a job that raised its
+  error. The platform's own line of a job, `platform: NAME's ACTION ended (...)`, is a warning when it failed.
+- **A log's lines are the admin's alone** (N10 (a); Q7): a plugin's LOG_HOOKS (a model server's `log_of`: a server's
+  last lines) are asked over HTTP only for the admin of the platform's login, its secret user signed in at this page
+  (`is_admin`, as liminal-charts' panels ask it, T42); anyone else is refused (403, ADMIN_ONLY), as is every plugin
+  that asks through the platform and the platform's own code, and such a hook is never run as a job. The page shows a
+  refusal as it shows any.
+- **The platform's failure lines are leveled** (D23 §5.3; `say`): what a plugin shares that could not be read, idle
+  terminals not closed, a part not ended, a job that runs on or has not ended at a stop, asks still under way, a
+  plugin that did not stop cleanly or in time, and the Databases section not served as a node are warnings; a fault
+  caught in an `except` (the plugins not told of the stop, one that did not stop cleanly, the idle terminals) is an
+  error with its traceback.
+- Tests: tests/test_plugin_records.py (a stand-in plugin and login; no server, no port, no process).
+
 ## 0.42.7 (2026-12-04)
 
 The containers a failed update set aside are shown with their service and removed one at a time (T37d; the T37c
