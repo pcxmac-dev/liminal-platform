@@ -14,11 +14,13 @@ fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planni
   step, an install's lines) is also an info record of its plugin; a step that failed is its warning, a job that raised
   its error. The output is the library's Output as before (a test's stand-in for an older library is still taken).
   The platform's own line of a job, `platform: NAME's ACTION ended (...)`, is a warning when it failed.
-- **A log's lines are the admin's alone** (N10 (a); Q7): a plugin's LOG_HOOKS (a model server's `log_of`: a server's
-  last lines) are asked over HTTP only for the admin of the platform's login, its secret user signed in at this page
-  (`is_admin`, as liminal-charts' panels ask it, T42); anyone else is refused (403, ADMIN_ONLY), as is every plugin
-  that asks through the platform and the platform's own code, and such a hook is never run as a job. The page shows a
-  refusal as it shows any.
+- **A plugin's log hooks are the admin's** (N10 (a); Q7): a plugin's LOG_HOOKS are asked over HTTP only for the admin
+  of the platform's login, its secret user signed in at this page (`is_admin`, as liminal-charts' panels ask it, T42);
+  anyone else is refused (403, ADMIN_ONLY), as is every plugin that asks through the platform and the platform's own
+  code, and such a hook is never run as a job. The page shows a refusal as it shows any. With liminal-libs 1.118.0
+  they are a model server's `log_of`, a container plugin's `hosted_logs` (its owner still asks it: below), a service
+  plugin's `service_log` and a protocol plugin's `calls`. Not yet gated (T45, in their plugins' repositories):
+  Docker's and Kubernetes' own `logs` hooks and the MCP plugin's Calls tab.
 - **The platform's failure lines are leveled** (D23 §5.3; `say`): what a plugin shares that could not be read, idle
   terminals not closed, a part not ended, a job that runs on or has not ended at a stop, asks still under way, a
   plugin that did not stop cleanly or in time, and the Databases section not served as a node are warnings; a fault
@@ -26,6 +28,26 @@ fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planni
   error with its traceback.
 - Its Internal API names what it now reads of a plugin: `LOG_HOOKS` and `log` (ATTRIBUTES; test_internal_tab).
 - Tests: tests/test_plugin_records.py (a stand-in plugin and login; no server, no port, no process).
+
+The T43 review's fixes (Desktop/planning/logs/2026-12-05/t43/review.md; Q1 to Q4 taken as recommended; the checks in
+fix-undo.log beside it; tests/test_plugin_records.py):
+
+- **M1: every call into a plugin runs inside its emitter** (`_inside`, design §1.2): beside an ask and a job, an
+  agent's request (`rpc`: an MCP server an agent's first tool call starts is the MCP plugin's, as from its page), its
+  status and whether it is there, a check, a settings change, its terminal and that terminal's title, what it shares
+  (its Internal API), an assistant's validity, and the stop (a plugin not attached here, told by its `app_stopping`;
+  one attached is stopped by liminal-libs' `Plugin.signal`, inside its own).
+- **m1:** a plugin never attached (enabled, not valid yet: its first setup) is given `plugin-<name>`'s emitter all the
+  same (`emitter_of`), so its setup's records are its own, not the platform's.
+- **m2:** nothing a plugin asks inside the admin's request has the admin's right (`_ADMIN` off inside every call).
+- **M2 (2), Q2 (a):** a log hook a plugin offers other plugins (SERVICE_HOOKS: a container plugin's `hosted_logs`) is
+  asked by a plugin through the platform, and the hook lets the service's owner alone have it; at the page it is the
+  admin's. ATTRIBUTES names SERVICE_HOOKS (test_internal_tab), and test_service_logs holds the admin's rule.
+- **M3:** each leveled line is tested at its level (V1 to V11: a test drives each site through stand-ins).
+- **m4:** a job that raised is its plugin's error record with its traceback, made where the fault is caught, once.
+- **m6:** a LOG_HOOKS written as one string (`"log_of"`, a missed comma) is that hook, not its characters.
+- **n3:** the route's 403 for a log hook is noted in who talks to whom. **n7:** text a job writes to its output
+  (`Output.write`) is teed too, a record a line, the end of a line not ended yet held until its end or the job's.
 
 ## 0.42.7 (2026-12-04)
 

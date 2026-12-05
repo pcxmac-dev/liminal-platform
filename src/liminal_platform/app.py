@@ -78,20 +78,53 @@ ADMIN_ONLY = ("a log's lines are shown to the platform's admin only (its login's
 _ADMIN = contextvars.ContextVar("liminal_platform_admin", default=False)  # set by the page's route for the admin
 
 
+@contextlib.contextmanager
+def _not_admin():
+    """Inside a call into a plugin: the admin's right is not handed on (the T43 review's m2: a plugin that asked another
+    plugin's log hook inside the admin's own request was answered)."""
+    token = _ADMIN.set(False)
+    try:
+        yield
+    finally:
+        _ADMIN.reset(token)
+
+
 def log_hooks(m) -> tuple:
     """The hooks of a plugin whose answer is a log's lines (LOG_HOOKS, liminal-libs 1.118.0): the admin's alone. None
-    with an older library, or a declaration that cannot be read."""
+    with an older library, or a declaration that cannot be read. A bare string is that one hook (the T43 review's m6: a
+    missed comma, `LOG_HOOKS = "log_of"`, was read a character at a time and left the hook open)."""
     try:
-        return tuple(h for h in (getattr(m, "LOG_HOOKS", ()) or ()) if isinstance(h, str))
+        declared = getattr(m, "LOG_HOOKS", ()) or ()
+        if isinstance(declared, str):
+            return (declared,)
+        return tuple(h for h in declared if isinstance(h, str))
     except Exception:  # noqa: BLE001
         return ()
 
 
-def emitter_of(m):
+def service_hooks(m) -> tuple:
+    """The hooks a plugin says other plugins ask of it through the platform (SERVICE_HOOKS); none when it says none."""
+    try:
+        return tuple(h for h in (getattr(m, "SERVICE_HOOKS", ()) or ()) if isinstance(h, str))
+    except Exception:  # noqa: BLE001
+        return ()
+
+
+def emitter_of(m, app: str | None = None):
     """A plugin's emitter (D23 §1.2, T43: `plugin-<name>`, the one its app gave it as it attached), for what the
-    platform asks of it: what it logs, and what its children print, are its records. None for one that has none."""
+    platform asks of it: what it logs, and what its children print, are its records. One never attached (enabled, not
+    valid yet: its first setup) is given `plugin-<name>`'s all the same (the T43 review's m1; `app`, the records' app),
+    as launch serve gives a server's plugin. None for one with no name."""
     own = getattr(m, "log", None)
-    return own if isinstance(own, logbook.Emitter) else None
+    if isinstance(own, logbook.Emitter):
+        return own
+    name = getattr(m, "name", None)
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        return logbook.emitter_for(f"plugin-{name}", kind="plugin", app=app)
+    except Exception:  # noqa: BLE001 - a source that cannot be had: the platform's, as before
+        return None
 
 
 def say(log, level: str, text: str) -> None:
@@ -110,22 +143,53 @@ def say(log, level: str, text: str) -> None:
 _TEED: dict = {}  # job_output's class for each output class (the library's Output, or a test's stand-in for an older)
 
 
+TEE_HELD = 64 * 1024  # characters of a line written in pieces held for its end at the most (job_output)
+
+
 def job_output(echo=None):
     """A job's output (0.43.0, T43): the library's Output (the one this module names when the job is made), each line
     its work gives it (`log(line)`: a setup's step, an install's lines) also its plugin's record at info (`echo`, the
-    plugin's emitter), as it is shown on the page."""
+    plugin's emitter), as it is shown on the page. The T43 review's n7: text written to it (`write`) is teed too, a
+    record a line, the end of a line not ended yet held (TEE_HELD at the most) until its end or the job's."""
     base = Output
     cls = _TEED.get(base)
     if cls is None:
         class JobOutput(base):
             def __call__(self, line: str) -> None:
-                base.__call__(self, line)
+                self._calling.inside = True  # (its write is the library's own: the line is said once, here)
+                try:
+                    base.__call__(self, line)
+                finally:
+                    self._calling.inside = False
                 echo = getattr(self, "_echo", None)
                 if echo is not None:
                     say(echo, "info", line)
+
+            def write(self, text: str) -> None:
+                base.write(self, text)
+                if getattr(self._calling, "inside", False) or getattr(self, "_echo", None) is None or not text:
+                    return
+                with self._teeing:
+                    held = self._tee_held + text
+                    *lines, held = held.split("\n")
+                    if len(held) > TEE_HELD:
+                        lines, held = [*lines, held], ""
+                    self._tee_held = held
+                for line in lines:
+                    say(self._echo, "info", line.rstrip("\r"))
+
+            def finish(self) -> None:
+                with self._teeing:
+                    held, self._tee_held = self._tee_held, ""
+                if held and getattr(self, "_echo", None) is not None:
+                    say(self._echo, "info", held.rstrip("\r"))
+                base.finish(self)
         cls = _TEED.setdefault(base, JobOutput)
     out = cls()
     out._echo = echo
+    out._calling = threading.local()
+    out._teeing = threading.Lock()
+    out._tee_held = ""
     return out
 
 
@@ -432,11 +496,12 @@ class _Told:
     """A plugin not attached here, told that the platform stops by its `app_stopping` alone (lifecycle.deliver's way
     for an object with no signal of its own): it answers its own app's signal only, and this is not its app."""
 
-    def __init__(self, name: str, stopping: Callable[[], object]):
-        self.name, self._stopping = name, stopping
+    def __init__(self, name: str, stopping: Callable[[], object], emitter=None):
+        self.name, self._stopping, self._emitter = name, stopping, emitter
 
     def app_stopping(self) -> None:
-        self._stopping()
+        with logbook.use(self._emitter):  # 0.43.0 (the T43 review's M1): what it logs as it stops, its own
+            self._stopping()
 
 
 def cancel_hooks(plugin) -> tuple[str, ...]:
@@ -721,7 +786,8 @@ class Setup:
     # runs, since when and whether it can be stopped, and how it ended; its lines and its answer are its page's alone
     STATE = ("machine", "action", "steps", "running", "startedAt", "ok", "cancels", "cancelling", "cancelled")
 
-    def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None, log=None):
+    def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None, log=None,
+                 emitter=None):
         self.machine = machine
         self.log = log  # its end and its time said there (0.42.5: `platform: NAME's ACTION ended (ok): 123.4 ms`)
         self.action = action
@@ -730,7 +796,8 @@ class Setup:
         self.hooked = call is not None  # a hook asked as a job, said after its call is let go
         self.answer = None  # that answer, once it is in
         self.refused: HookRefused | None = None  # its refusal before its first line, naming what accepts it (an ask's)
-        self.emitter = emitter_of(machine)  # 0.43.0 (T43): its plugin's; its lines and its records go there
+        # 0.43.0 (T43): its plugin's; its lines and its records go there (the platform's emitter_of, handed over)
+        self.emitter = emitter if emitter is not None else emitter_of(machine)
         self.output = job_output(self.emitter)
         self.done: list[dict] | None = None
         self.error: str | None = None
@@ -763,6 +830,8 @@ class Setup:
         except Exception as e:  # noqa: BLE001 - the page gets the words
             self.error = f"{type(e).__name__}: {e}"
             self.done = []
+            if not self.cancelling:  # (the T43 review's m4: its record made here, with its traceback)
+                say(self.emitter, "exception", f"{self.action} failed: {self.error}")
             accept = _accepting(e) if self.call is not None and isinstance(e, (TypeError, ValueError, LookupError)) else None
             if accept and not self.output.end:  # before its first line: the page offers it as a second confirmation
                 self.refused = HookRefused(HTTPStatus.BAD_REQUEST, self.error, str(e), accept)
@@ -779,9 +848,7 @@ class Setup:
             self.traffic.record(self.by, self.machine.name, "change", f"{self.action} ended{how}",
                                 took, ok or self.stopped)  # asked to stop: no failure
         if self.emitter is not None and not ok and not self.stopped:  # 0.43.0 (T43): its failures, its records
-            if self.error is not None:
-                say(self.emitter, "error", f"{self.action} failed: {self.error}")
-            for d in self.done or []:
+            for d in self.done or []:  # (a raise: said where it was caught, with its traceback)
                 if isinstance(d, dict) and d.get("ok") is False:
                     why = d.get("said") or d.get("detail") or ""
                     step = d.get("step", "?")
@@ -913,10 +980,12 @@ CALLS = {
 ATTRIBUTES = {  # read or looked up, never called (KIND: which of CALLS' kinds it is; chosen: whether it has installs to
     # choose from, looked up before an update, which it then checks itself; 0.34.0: RPC_HOOK, the hook its route's
     # requests are handed to, and the two words of who may ask a hook; 0.43.0, T43: LOG_HOOKS, its hooks whose answer is
-    # a log's lines, asked for the admin alone, and `log`, its emitter, what the platform asks of it runs inside)
+    # a log's lines, asked for the admin alone, and `log`, its emitter, what the platform asks of it runs inside; the
+    # T43 review's M2: SERVICE_HOOKS, a log hook among them asked by the plugins it serves)
     "machine": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "SECTION", "STEPS", "TABS", "JOB_HOOKS",
                 "keys", "apis", "api", "app", "login", "user", "distribution_name", "chosen", "GROUP",
-                "CANCEL_HOOKS", "RPC_HOOK", "PLUGIN_ONLY_HOOKS", "PAGE_ONLY_HOOKS", "NEEDS", "LOG_HOOKS", "log"),
+                "CANCEL_HOOKS", "RPC_HOOK", "PLUGIN_ONLY_HOOKS", "PAGE_ONLY_HOOKS", "NEEDS", "LOG_HOOKS", "log",
+                "SERVICE_HOOKS"),
     "assistant": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "vendor", "default_model", "key_names",
                   "keys", "apis", "api", "app", "NEEDS"),
     "database": ("KIND", "name", "title", "about", "version", "SYSTEM", "ICON", "SECTION", "ENGINE", "SERVER", "TABS",
@@ -1494,7 +1563,7 @@ class PlatformApp(Platform):
                 continue
             self.traffic.own(m, name)
             try:
-                with self.traffic.timed(self.NAME, name, "read", "present"):
+                with self.traffic.timed(self.NAME, name, "read", "present"), self._inside(m):
                     present = m.present()
                 if present:
                     names.append(name)
@@ -1559,12 +1628,18 @@ class PlatformApp(Platform):
         """An assistant is valid with its key set and its plan offering API access; else why not."""
         try:
             settings = self.settings_now()
-            if p.served(settings):
+            with self._inside(p):  # 0.43.0 (the T43 review's M1): what it logs, its own
+                served = p.served(settings)
+            if served:
                 return True, ""
-            if not p.keys_set(settings):
+            with self._inside(p):
+                keys = p.keys_set(settings)
+            if not keys:
                 names = [n for n in (getattr(p, "key_names", ()) or ()) if n.endswith("_API_KEY")] or list(getattr(p, "key_names", ()) or ())
                 return False, f"no key: {names[0] if names else 'its key'} is not set (its Settings, on its page, set it)"
-            return False, p.free_note(settings) or "its plan has no API access"
+            with self._inside(p):
+                note = p.free_note(settings)
+            return False, note or "its plan has no API access"
         except Exception as e:  # noqa: BLE001 - one that cannot say is not valid
             return False, f"cannot be read: {type(e).__name__}: {e}"
 
@@ -1643,7 +1718,7 @@ class PlatformApp(Platform):
         changed = getattr(p, "settings_changed", None)
         if callable(changed):
             try:
-                with self.traffic.timed(self.NAME, name, "change", "its settings changed"):
+                with self.traffic.timed(self.NAME, name, "change", "its settings changed"), self._inside(p):
                     changed()
             except Exception:  # noqa: BLE001 - the plugin reads them on its own then
                 pass
@@ -1786,7 +1861,7 @@ class PlatformApp(Platform):
         if getattr(m, "login", None) is None:
             m.login = self.login_for(m.name)
         try:
-            with self.traffic.timed(self.NAME, m.name, "read", "status"):
+            with self.traffic.timed(self.NAME, m.name, "read", "status"), self._inside(m):
                 status = m.status()
         except Exception as e:  # noqa: BLE001 - a plugin's trouble is shown, not raised
             status = {"present": False, "problem": f"{type(e).__name__}: {e}"}
@@ -1894,7 +1969,8 @@ class PlatformApp(Platform):
         if internal_mod is None or not callable(getattr(App, "plugin_internal", None)):
             return {}
         try:
-            shared = self.plugin_internal(p)
+            with self._inside(p):
+                shared = self.plugin_internal(p)
             if not isinstance(shared, dict):
                 raise TypeError(f"the library made a {type(shared).__name__} of it, not its Internal API")
         except Exception as e:  # noqa: BLE001 - its Internal API tab says it could not be read; why, logged once
@@ -2058,7 +2134,11 @@ class PlatformApp(Platform):
             if words:
                 self.traffic.record(caller, name, "ask", f"{hook}: refused", 0.0, False)
                 raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
-            if hook in log_hooks(m) and not _ADMIN.get():  # 0.43.0 (N10 (a), T43): the admin's at the page alone
+            # 0.43.0 (N10 (a), T43): the admin's at the page alone. The T43 review's M2 (Q2 (a)): a log hook the
+            # plugin offers other plugins as a service (a container plugin's hosted_logs) is asked by a plugin, and
+            # the hook itself lets the service's owner alone have it (ContainerHost._page_or)
+            by_a_plugin = plugin not in (None, PAGE) and hook in service_hooks(m)
+            if hook in log_hooks(m) and not _ADMIN.get() and not by_a_plugin:
                 self.traffic.record(caller, name, "ask", f"{hook}: refused", 0.0, False)
                 raise HookRefused(HTTPStatus.FORBIDDEN, ADMIN_ONLY, ADMIN_ONLY)
             askable = self.asks(m)
@@ -2076,8 +2156,8 @@ class PlatformApp(Platform):
                     self.log(f"platform: {name} asked {hook}{many}")
                 try:
                     with self.traffic.timed(caller, name, "read" if hook in reads else "ask", hook), \
-                            logbook.use(emitter_of(m)):  # 0.43.0 (T43): what it logs (its children too), its own
-                        answer = m.ask(hook, *args)
+                            self._inside(m), _not_admin():  # 0.43.0 (T43): what it logs (its children too), its own;
+                        answer = m.ask(hook, *args)  # (the review's m2: nothing it asks has the admin's right)
                 except (TypeError, ValueError, LookupError) as e:
                     raise HookRefused(HTTPStatus.BAD_REQUEST, f"{type(e).__name__}: {e}", str(e),
                                       _accepting(e)) from None
@@ -2138,6 +2218,18 @@ class PlatformApp(Platform):
         it is: no lock is taken here, under whatever its caller holds.)"""
         if self._stopping:
             raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, STOPPING)
+
+    def _emitter(self, m):
+        """A plugin's emitter, as the platform asks it (emitter_of: its own, else `plugin-<name>`'s, this platform's
+        records' app named)."""
+        return emitter_of(m, getattr(self, "log_app", None))
+
+    def _inside(self, m):
+        """Around every call into a plugin (0.43.0, the T43 review's M1; design §1.2: "The app sets it around every
+        call into a plugin"): its emitter current, so what it logs, and what a child it starts there prints, are its
+        records. Asked by name and as a job (ask, Setup), its status, its presence, a check, an agent's request (rpc),
+        a settings change, its terminal and its title, what it shares, an assistant's validity, and the stop."""
+        return logbook.use(self._emitter(m))
 
     def is_admin(self, handler) -> bool:
         """Whether the person at the browser of `handler` is the admin of the login the platform holds (0.43.0, D23 N10
@@ -2256,7 +2348,7 @@ class PlatformApp(Platform):
                     from None
         self.traffic.own(m, name)
         try:
-            with _asked_by(None):
+            with _asked_by(None), self._inside(m):  # (0.43.0, the T43 review's M1: an agent's request, its own)
                 answer = m.ask(hook, method, heard, body, gone)
         except Exception as e:  # noqa: BLE001 - said in words, its own kept out
             raise Refused(HTTPStatus.BAD_GATEWAY, f"{title} could not answer: its {hook} failed "
@@ -2272,7 +2364,7 @@ class PlatformApp(Platform):
         if "check" not in self.hooks(m):
             raise Refused(HTTPStatus.BAD_REQUEST, f"{name} checks nothing")
         try:
-            with self.traffic.timed(self.NAME, name, "read", "check"):
+            with self.traffic.timed(self.NAME, name, "read", "check"), self._inside(m):
                 return m.check()
         except Exception as e:  # noqa: BLE001 - the plugin's words
             raise Refused(HTTPStatus.BAD_GATEWAY, f"{type(e).__name__}: {e}") from None
@@ -2300,7 +2392,7 @@ class PlatformApp(Platform):
             current = self._setups.get(name)
             if current is not None and current.running:
                 raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
-            setup = Setup(m, steps, action, self.traffic, self.NAME, log=self.log)
+            setup = Setup(m, steps, action, self.traffic, self.NAME, log=self.log, emitter=self._emitter(m))
             self._setups[name] = setup
             self.traffic.own(m, name)
             setup.thread.start()  # running before the lock goes: a second ask sees it busy (0.19.0)
@@ -2331,7 +2423,7 @@ class PlatformApp(Platform):
             if current is not None and current.running:
                 raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
             job = Setup(m, None, hook, self.traffic, self.NAME, call=lambda log: m.ask(hook, *args, log=log),
-                        log=self.log)
+                        log=self.log, emitter=self._emitter(m))
             self._setups[name] = job
             self.traffic.own(m, name)
             job.thread.start()  # running before the lock goes: a second ask sees it busy
@@ -2439,7 +2531,7 @@ class PlatformApp(Platform):
         self._close_idle()
         with self._under_way():
             try:
-                with self.traffic.timed(self.NAME, name, "ask", "terminal"):
+                with self.traffic.timed(self.NAME, name, "ask", "terminal"), self._inside(m):
                     argv = m.terminal()
             except Exception as e:  # noqa: BLE001 - not installed: its words
                 raise Refused(HTTPStatus.CONFLICT, str(e)) from None
@@ -2449,8 +2541,9 @@ class PlatformApp(Platform):
                     return current.read(max(0, current.output.end - KEPT_SHOWN))  # where it was: its last lines
                 self.close_terminal(name)  # another install chosen meanwhile (0.12.0): that one's terminal instead
             made = getattr(m, "terminal_title", None)
-            title = (made() if callable(made)
-                     else f"{getattr(m, 'user', '') or 'you'} in {getattr(m, 'distribution_name', '') or m.title}")
+            with self._inside(m):
+                title = (made() if callable(made)
+                         else f"{getattr(m, 'user', '') or 'you'} in {getattr(m, 'distribution_name', '') or m.title}")
             term = (self._terminal_of or (lambda a, t: Terminal(a, title=t)))(argv, title)
             with self._lock:
                 stopping = self._stopping  # the stop began meanwhile: it has closed the terminals it held already
@@ -2580,7 +2673,7 @@ class PlatformApp(Platform):
                     continue
                 stopping = getattr(m, "app_stopping", None)
                 if callable(stopping):
-                    items.append((name, _Told(name, lambda stopping=stopping: stopping())))
+                    items.append((name, _Told(name, lambda stopping=stopping: stopping(), self._emitter(m))))
             except Exception as e:  # noqa: BLE001 - one that cannot even say: logged, the rest are still told
                 say(self.log, "exception", f"platform: {name} did not stop cleanly: {type(e).__name__}: {e}")
         if not items:
@@ -2734,7 +2827,8 @@ class PlatformApp(Platform):
                 try:
                     with self._from_page(handler, m, hook):  # 0.34.0: asked as the page asks (who may ask a hook)
                         if hook in log_hooks(m):  # 0.43.0 (N10 (a), T43): a log's lines, for the admin alone
-                            if not self.is_admin(handler):
+                            if not self.is_admin(handler):  # (noted as ask's refusals are: the review's n3)
+                                self.traffic.record(self.NAME, name, "ask", f"{hook}: refused", 0.0, False)
                                 return HTTPStatus.FORBIDDEN, {"error": ADMIN_ONLY, "admin": False}
                             token = _ADMIN.set(True)
                             try:

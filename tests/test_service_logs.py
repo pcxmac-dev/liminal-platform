@@ -2,7 +2,9 @@
 software prints, Jenkins its unlock password) was a declared read, so POST /api/machines/{name}/ask handed it to any
 program on this machine. The library declares it no read any more, so the platform's closed default asks its login for
 it as for every hook but a declared read: refused (401) for no one, asked as the page for a person signed in there.
-Nothing of the platform changed for it: this holds the library's fix at the platform's door.
+Nothing of the platform changed for it: this holds the library's fix at the platform's door. 0.43.0 with liminal-libs
+1.118.0 (the T43 review's M2, Q2 (a)): it is a LOG_HOOK too, so at the page it is the admin's alone (403 for any other
+person signed in there).
 
 The library's stand-in container plugin on a FakeDocker; the app asked directly, as its server asks it: nothing is
 served, no port is opened, no process is started (conftest's no_outside fails a test that does)."""
@@ -19,7 +21,7 @@ from liminal_libs.machines import standins
 
 from conftest import api_answer as _api
 
-from liminal_platform.app import NOT_SHOWN, PlatformApp, person_alone
+from liminal_platform.app import ADMIN_ONLY, NOT_SHOWN, PlatformApp, person_alone
 
 # told by the library's version, not by the fix itself, so a 1.111.0 with the fix taken out fails here
 FIXED = tuple(int(x) for x in re.findall(r"\d+", LIBRARY)[:3]) >= (1, 111, 0)
@@ -61,8 +63,12 @@ def test_a_services_log_is_asked_only_from_the_page_a_person_is_signed_in_at(tmp
             assert got["words"] == f"{host.title}'s hosted_logs is asked only from its page, and {NOT_SHOWN}"
             assert host.asked == []  # never reached
             assert _api(app, "POST", f"/api/machines/{host.name}/ask", {"hook": C.HOSTING, "args": []})[0] == 200
-        app.present = lambda handler: True  # the page a person is signed in at: the hook itself answers it, as the page
+        app.present = lambda handler: True  # the page a person is signed in at: the admin's alone (0.43.0, Q2 (a))
+        app.is_admin = lambda handler: False
         status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
-        assert status != 401 and host.asked == [asking.PAGE]
+        assert (status, got) == (403, {"error": ADMIN_ONLY, "admin": False}) and host.asked == []
+        app.is_admin = lambda handler: True  # the admin there: the hook itself answers it, as the page
+        status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
+        assert status not in (401, 403) and host.asked == [asking.PAGE]
     finally:
         app.stop()

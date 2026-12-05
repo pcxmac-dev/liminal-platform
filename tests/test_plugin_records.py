@@ -11,12 +11,20 @@ platform's plugins through the Terminal path.
   else, to every other plugin, and as a job.
 - The platform's failure lines are warnings or errors (D23 §5.3), said so where they are written.
 
+The T43 review's fixes (Desktop/planning/logs/2026-12-05/t43/review.md), below the last section: every call into a
+plugin inside its emitter (M1: an agent's request, its status and presence, a check, a settings change, its terminal,
+the stop), a plugin never attached (m1), no admin's right handed on to a plugin (m2), a service's log hook its owner
+asks (M2), each leveled failure line at its level (M3), a raise's traceback (m4), a LOG_HOOKS written as one string
+(m6), the route's refusal noted (n3), a job's output written in pieces (n7).
+
 Stand-ins: a plugin, the login (conftest's PersonLogin, and an admin's here); nothing is served, no port is opened, no
 process is started (conftest's no_outside). Every folder is the test's own; the process's Terminal is ended after each
 test."""
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -40,7 +48,7 @@ def folder(tmp_path, monkeypatch):
     where = tmp_path / "log"
     monkeypatch.setenv("LIMINAL_LOG_DIR", str(where))
     monkeypatch.setenv("LIMINAL_LOG_PINNED", "1")
-    monkeypatch.setenv("LIMINAL_LOG_LEVELS", "*=info,plugin-teller=debug")
+    monkeypatch.setenv("LIMINAL_LOG_LEVELS", "*=info,plugin-teller=debug,plugin-gate=debug,plugin-plain=debug")
     yield where
     logbook.terminal_end(2.0)
 
@@ -215,3 +223,499 @@ def test_its_library_floor_has_the_childrens_records():
     (floor,) = [d for d in project["project"]["dependencies"] if d.startswith("liminal-libs")]
     assert tuple(int(x) for x in re.search(r">=\s*([\d.]+)", floor).group(1).split(".")) >= (1, 118, 0), floor
     assert callable(getattr(children, "child_emitter", None)) and MachinePlugin.LOG_HOOKS == ()
+
+
+# -- the T43 review's fixes --------------------------------------------------------------------------------------------
+class Gate(MachinePlugin):
+    """A stand-in protocol plugin: its RPC_HOOK, its status, its check, its settings and its stop all log, and its
+    request names the source a child started there would give to (the review's P1 and P2)."""
+
+    name, title, about, api, order = "gate", "A gate", "a stand-in protocol plugin", "2.2", 930
+    SECTION, GROUP = "ai", "protocol"
+    RPC_HOOK = "rpc"
+    HOOKS = (*MachinePlugin.HOOKS, "rpc", "check", "terminal")
+
+    def __init__(self):
+        self.seen: list = []
+
+    def present(self):
+        logbook.CURRENT("gate: it was asked whether it is there")
+        return True
+
+    def status(self):
+        logbook.CURRENT("gate: its status was read")
+        return {"present": True, "valid": True, "summary": "a gate", "why": ""}
+
+    def check(self):
+        logbook.CURRENT("gate: its check ran")
+        return {"ready": True, "installed": True, "why": ""}
+
+    def settings_changed(self):
+        logbook.CURRENT("gate: its settings changed")
+
+    def terminal(self):
+        logbook.CURRENT("gate: its terminal was asked")
+        raise RuntimeError("not installed here")
+
+    def app_stopping(self):
+        logbook.CURRENT("gate: it stops")
+
+    def rpc(self, method, headers=None, body=None, gone=None):
+        logbook.CURRENT("gate: an agent's request")
+        self.seen.append(children.child_emitter(logbook.CURRENT, "upstream").source)
+        return (200, {"jsonrpc": "2.0", "id": 1, "result": {}}, {})
+
+
+def _gate(attached=True):
+    gate = Gate()
+    app = PlatformApp(log=lambda m: None, machines={"gate": gate}, assistants={})
+    if attached:
+        app.attach(gate)
+    return app, gate
+
+
+def _gated(where) -> list:
+    return sorted({(r["source"], r["msg"]) for r in recs(where) if r["msg"].startswith("gate:")})
+
+
+def test_an_agents_request_runs_inside_its_plugins_emitter(folder):
+    """M1 (the review's P1): an agent's MCP request, where the MCP plugin starts its upstream servers as Piped
+    children: what the plugin logs, and what a child started there prints, are its own."""
+    app, gate = _gate()
+    try:
+        status, *_ = app.api(None, "POST", "/api/machines/gate/rpc", {}, {"jsonrpc": "2.0", "id": 1})
+        assert status == 200
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    assert ("plugin-gate", "gate: an agent's request") in _gated(folder) and gate.seen == ["plugin-gate"]
+    assert all(src == "plugin-gate" for src, _ in _gated(folder))
+
+
+def test_its_status_presence_check_settings_terminal_and_stop_run_inside_its_emitter(folder, monkeypatch):
+    """M1 (the review's P2, and the rest of what the platform calls): a status drawn by GET, whether it is there, a
+    check, a settings change, its terminal, and the stop (its own signal, attached here)."""
+    from liminal_libs.apps import EnvironmentLogin
+    from liminal_libs.sources.keys import KeyVar
+
+    monkeypatch.setattr(Gate, "keys", (KeyVar("GATE_API_KEY", label="API key"),), raising=False)
+    gate = Gate()
+    app = PlatformApp(log=lambda m: None, login=EnvironmentLogin(env={}), machines={"gate": gate}, assistants={})
+    app.attach(gate)
+    try:
+        assert _api(app, "GET", "/api/machines/gate")[0] == 200
+        assert _api(app, "GET", "/api/machines/gate/check")[0] == 200
+        assert app.active(fresh=True) == ["gate"]
+        assert app.save_settings("gate", {"values": {"GATE_API_KEY": "a-key-of-the-tests"}})["ok"] is True
+        assert _api(app, "POST", "/api/machines/gate/terminal", {})[0] == 409
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = _gated(folder)
+    assert {m for _, m in got} >= {"gate: its status was read", "gate: its check ran", "gate: its settings changed",
+                                   "gate: it was asked whether it is there", "gate: its terminal was asked",
+                                   "gate: it stops"}, got
+    assert all(src == "plugin-gate" for src, _ in got), got
+
+
+def test_a_plugin_not_attached_here_is_told_of_the_stop_inside_its_emitter(folder):
+    """M1: one told by its app_stopping alone (_Told: not attached here) stops inside its emitter too."""
+    app, _ = _gate(attached=False)
+    app.stop()
+    assert logbook.terminal_end()
+    assert _gated(folder) == [("plugin-gate", "gate: it stops")]
+
+
+class Plain(MachinePlugin):
+    """A plugin that is not valid yet, so not attached (as _settle leaves one): its setup is what makes it valid."""
+
+    name, title, about, api, order = "plain", "A plain one", "a stand-in", "2.2", 931
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": False, "summary": "not set up", "why": "set it up"}
+
+    def setup(self, log=print, steps=None):
+        log("plain: step one")
+        logbook.CURRENT("plain: its own line in its setup")
+        return [{"step": "one", "ok": True}]
+
+
+def test_the_setup_of_a_plugin_never_attached_is_its_plugins(folder):
+    """m1 (the review's P3; §7's T43 check, 'a plugin's setup records under its source'): a plugin enabled and not
+    valid yet is not attached, its `log` still logbook.CURRENT: its setup's lines are its records all the same."""
+    plain = Plain()
+    app = PlatformApp(log=lambda m: None, machines={"plain": plain}, assistants={})
+    try:
+        assert _api(app, "POST", "/api/machines/plain/setup", {})[0] == 202
+        _ended(app, "plain")
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = sorted({(r["source"], r["app"], r["msg"]) for r in recs(folder) if r["msg"].startswith("plain:")})
+    assert got == [("plugin-plain", "app-platform", "plain: its own line in its setup"),
+                   ("plugin-plain", "app-platform", "plain: step one")]
+    assert app_module.emitter_of(object()) is None and app_module.emitter_of(plain).source == "plugin-plain"
+
+
+class Reader(MachinePlugin):
+    """Two plugins with a log hook; `one`'s log_of asks `two`'s through the platform, as a plugin asks another."""
+
+    api, order = "2.2", 940
+    HOOKS = (*MachinePlugin.HOOKS, "log_of")
+    READ_HOOKS = ("log_of",)
+    LOG_HOOKS = ("log_of",)
+
+    def __init__(self, name, other=None):
+        self.name, self.title, self.about = name, name, "a stand-in reader"
+        self.other, self.read, self.refused = other, 0, None
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def log_of(self, name):
+        self.read += 1
+        if self.other:
+            try:
+                return {"mine": [f"{self.name}: a line"], "theirs": self.app.ask(self.other, "log_of", [name])}
+            except app_module.HookRefused as e:
+                self.refused = e.status
+        return {"mine": [f"{self.name}: a line"]}
+
+
+def test_a_plugin_asking_a_log_hook_inside_the_admins_request_is_refused(folder, person, monkeypatch):
+    """m2 (the review's P4): the admin's right is not handed on to what a plugin asks inside the admin's request."""
+    _with_admin(person, monkeypatch, True)
+    one, two = Reader("one", other="two"), Reader("two")
+    app = PlatformApp(log=lambda m: None, machines={"one": one, "two": two}, assistants={})
+    app.attach(one)
+    app.attach(two)
+    try:
+        status, out = _api(app, "POST", "/api/machines/one/ask", {"hook": "log_of", "args": ["x"]})
+    finally:
+        app.stop()
+    assert status == 200 and out["answer"] == {"mine": ["one: a line"]} and one.read == 1
+    assert two.read == 0 and one.refused == 403
+
+
+class Host(MachinePlugin):
+    """A stand-in container plugin: a service's log, a log hook offered to other plugins (SERVICE_HOOKS), its owner
+    alone answered (as ContainerHost._page_or), and a log hook of its own offered to none."""
+
+    name, title, about, api, order = "host", "A host", "a stand-in container plugin", "2.2", 941
+    HOOKS = (*MachinePlugin.HOOKS, "hosted_logs", "own_log")
+    SERVICE_HOOKS = ("hosted_logs",)
+    LOG_HOOKS = ("hosted_logs", "own_log")
+
+    def __init__(self):
+        self.read = 0
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def hosted_logs(self, sid):
+        from liminal_libs.apps import asking
+
+        who = asking.asker()
+        if who not in (asking.PAGE, sid.split("/")[0]):
+            raise PermissionError(f"asked from its page or by its owner, not by {who}")
+        self.read += 1
+        return {"lines": [f"{sid}: a line"]}
+
+    def own_log(self):
+        return {"lines": ["its own"]}
+
+
+class Owner(MachinePlugin):
+    name, title, about, api, order = "owner", "An owner", "a stand-in service's owner", "2.2", 942
+    HOOKS = (*MachinePlugin.HOOKS, "look")
+    READ_HOOKS = ("look",)
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def look(self, sid, hook="hosted_logs"):
+        try:
+            return self.app.ask("host", hook, [sid] if hook == "hosted_logs" else [])
+        except app_module.HookRefused as e:
+            return {"refused": e.status}
+
+
+def test_a_services_log_is_its_owners_through_the_platform_and_the_admins_at_the_page(folder, person, monkeypatch):
+    """M2 (2), Q2 (a): a log hook a plugin offers as a service (a container plugin's hosted_logs) is asked by a plugin
+    through the platform, the hook itself letting the service's owner alone have it; at the page it is the admin's.
+    A log hook offered to no plugin stays refused to every plugin."""
+    _with_admin(person, monkeypatch, False)
+    host, owner = Host(), Owner()
+    app = PlatformApp(log=lambda m: None, machines={"host": host, "owner": owner}, assistants={})
+    app.attach(host)
+    app.attach(owner)
+    try:
+        assert _api(app, "POST", "/api/machines/owner/ask", {"hook": "look", "args": ["owner/web"]})[1]["answer"] == {
+            "lines": ["owner/web: a line"]}
+        assert host.read == 1
+        status, out = _api(app, "POST", "/api/machines/owner/ask", {"hook": "look", "args": ["other/web"]})
+        assert status == 200 and out["answer"] == {"refused": 502} and host.read == 1  # (not its service: its own no)
+        assert _api(app, "POST", "/api/machines/owner/ask", {"hook": "look", "args": ["x", "own_log"]})[1][
+            "answer"] == {"refused": 403}
+        assert _api(app, "POST", "/api/machines/host/ask", {"hook": "hosted_logs", "args": ["owner/web"]})[0] == 403
+        assert host.read == 1
+    finally:
+        app.stop()
+
+
+def test_a_log_hooks_declared_as_one_string_is_that_hook(folder, person, monkeypatch):
+    """m6: `LOG_HOOKS = "log_of"` (a missed comma) is that one hook, not its characters: still the admin's alone."""
+    _with_admin(person, monkeypatch, False)
+    loose = type("Loose", (Teller,), {"name": "loose", "LOG_HOOKS": "log_of"})()
+    assert app_module.log_hooks(loose) == ("log_of",)
+    app = PlatformApp(log=lambda m: None, machines={"loose": loose}, assistants={})
+    app.attach(loose)
+    try:
+        status, out = _api(app, "POST", "/api/machines/loose/ask", {"hook": "log_of", "args": ["default"]})
+    finally:
+        app.stop()
+    assert status == 403 and out["error"] == ADMIN_ONLY and loose.read == 0
+
+
+def test_the_routes_refusal_of_a_log_hook_is_noted(folder, person, monkeypatch):
+    """n3: the route's 403 is noted in who talks to whom, as ask()'s refusals are."""
+    _with_admin(person, monkeypatch, False)
+    app, teller = _app()
+    try:
+        assert _api(app, "POST", "/api/machines/teller/ask", {"hook": "log_of", "args": ["default"]})[0] == 403
+    finally:
+        app.stop()
+    refused = [r for r in app.traffic.recent() if r["to"] == "teller" and r["what"] == "log_of: refused"]
+    assert len(refused) == 1 and refused[0]["ok"] is False
+
+
+class Raiser(Teller):
+    name = "teller"
+
+    def setup(self, log=print, steps=None):
+        log("before the fault")
+        raise RuntimeError("no room on the disk")
+
+    def work(self, log=None):
+        log.write("half a line, ")
+        log.write("then its end\nand one more\r\nnot ended")
+        return {"said": "written", "ok": True}
+
+
+def test_a_job_that_raised_is_its_plugins_error_with_its_traceback(folder):
+    """m4: a job that raised is said where it was caught, an error record of its plugin with its traceback, once."""
+    raiser = Raiser()
+    app = PlatformApp(log=lambda m: None, machines={"teller": raiser}, assistants={})
+    app.attach(raiser)
+    assert _api(app, "POST", "/api/machines/teller/setup", {})[0] == 202
+    _ended(app)
+    assert logbook.terminal_end()
+    failed = [r for r in recs(folder) if r["msg"].startswith("setup failed:")]
+    assert len(failed) == 1 and (failed[0]["source"], failed[0]["level"]) == ("plugin-teller", "error")
+    assert failed[0]["msg"] == "setup failed: RuntimeError: no room on the disk"
+    assert "RuntimeError: no room on the disk" in failed[0].get("exc", "") and "Traceback" in failed[0]["exc"]
+
+
+def test_a_jobs_text_written_in_pieces_is_its_plugins_records_a_line_each(folder):
+    """n7: text a job writes to its output (Output.write) is teed too, a record a line, the last one at its end."""
+    raiser = Raiser()
+    app = PlatformApp(log=lambda m: None, machines={"teller": raiser}, assistants={})
+    app.attach(raiser)
+    assert _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "work", "args": []})[0] == 202
+    assert _ended(app)["ok"] is True
+    assert logbook.terminal_end()
+    mine = [r["msg"] for r in recs(folder) if r["source"] == "plugin-teller" and r["level"] == "info"]
+    assert mine == ["half a line, then its end", "and one more", "not ended"]
+
+
+# -- M3: each leveled failure line at its level ------------------------------------------------------------------------
+class Stuck(Teller):
+    """A job that waits until it is let go (CANCEL_HOOKS: `work` takes a cancel and does not look at it)."""
+
+    CANCEL_HOOKS = ("work",)
+
+    def __init__(self):
+        super().__init__()
+        self.go = threading.Event()
+
+    def setup(self, log=print, steps=None):
+        self.go.wait(10)
+        return [{"step": "one", "ok": True}]
+
+    def work(self, log=None):
+        self.go.wait(10)
+        return {"said": "done", "ok": True}
+
+
+class Stopping(MachinePlugin):
+    """Not attached here: told of the stop by its app_stopping alone (how: raises, a property that raises, late)."""
+
+    api, order = "2.2", 970
+
+    def __init__(self, name, how):
+        self.name, self.title, self.about, self.how = name, name, "a stand-in that stops badly", how
+        self.go = threading.Event()
+
+    def present(self):
+        return True
+
+    def status(self):
+        return {"present": True, "valid": True, "summary": "", "why": ""}
+
+    def __getattribute__(self, attr):
+        if attr == "app_stopping" and object.__getattribute__(self, "how") == "unreadable":
+            raise RuntimeError("its stop cannot be read")
+        return object.__getattribute__(self, attr)
+
+    def app_stopping(self):
+        if self.how == "raises":
+            raise RuntimeError("its servers would not end")
+        if self.how == "late":
+            self.go.wait(10)
+
+
+def _v1(app, monkeypatch):
+    raiser = Raiser()
+    raiser_app = PlatformApp(log=lambda m: None, machines={"teller": raiser}, assistants={})
+    raiser_app.attach(raiser)
+    assert _api(raiser_app, "POST", "/api/machines/teller/setup", {})[0] == 202
+    _ended(raiser_app)
+    return ("plugin-teller", "error", "setup failed: RuntimeError: no room on the disk", "RuntimeError")
+
+
+def _v2(app, monkeypatch):
+    def unreadable(p, tabs=None):
+        raise ValueError("its tabs cannot be read")
+    monkeypatch.setattr(app, "plugin_internal", unreadable)
+    assert app.internal_card(app.machines()["teller"])["internal"] is None
+    return ("app-platform", "warn", "platform: what teller shares could not be read", None)
+
+
+def _v3(app, monkeypatch):
+    done = threading.Event()
+
+    def stuck():
+        done.set()
+        raise OSError("a terminal would not close")
+    monkeypatch.setattr(app_module, "TERMINAL_SWEEP_S", 0.001)
+    monkeypatch.setattr(app, "_close_idle", stuck)
+    app._sweep(done)
+    return ("app-platform", "error", "platform: idle terminals could not be closed", "OSError")
+
+
+def _v4(app, monkeypatch):
+    monkeypatch.setattr(app, "terminate", lambda *a, **k: {"objects": [{"how": "failed", "name": "jobs",
+                                                                       "why": "one would not end"}]})
+    app.stop()
+    return ("app-platform", "warn", "platform: its jobs could not be ended: one would not end", None)
+
+
+def _stuck_app(action):
+    stuck = Stuck()
+    app = PlatformApp(log=lambda m: None, machines={"teller": stuck}, assistants={})
+    app.attach(stuck)
+    if action == "setup":
+        assert _api(app, "POST", "/api/machines/teller/setup", {})[0] == 202
+    else:
+        assert _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "work", "args": []})[0] == 202
+    return app, stuck
+
+
+def _v5(app, monkeypatch):
+    other, stuck = _stuck_app("setup")
+    try:
+        other._wind_down(deadline=time.monotonic() + 0.05)
+    finally:
+        stuck.go.set()
+        _ended(other)
+    return ("app-platform", "warn", "platform: teller's setup runs on as the platform stops", None)
+
+
+def _v6(app, monkeypatch):
+    with app._lock:
+        app._asking = 1
+    try:
+        app._wind_down(deadline=time.monotonic() + 0.05)
+    finally:
+        with app._lock:
+            app._asking = 0
+    return ("app-platform", "warn", "platform: 1 ask of its plugins still under way", None)
+
+
+def _v7(app, monkeypatch):
+    other, stuck = _stuck_app("job")
+    try:
+        other._wind_down(deadline=time.monotonic() + 0.1)
+    finally:
+        stuck.go.set()
+        _ended(other)
+    return ("app-platform", "warn", "platform: teller's work has not ended", None)
+
+
+def _v8(app, monkeypatch):
+    def unreadable():
+        raise LookupError("the registry cannot say")
+    monkeypatch.setattr(app, "machines", unreadable)
+    assert app._tell_stopping() == []
+    return ("app-platform", "error", "platform: its plugins could not be told that it stops", "LookupError")
+
+
+def _stopping_app(how, monkeypatch):
+    p = Stopping("bad", how)
+    app = PlatformApp(log=lambda m: None, machines={"bad": p}, assistants={})
+    return app, p
+
+
+def _v9(app, monkeypatch):
+    other, _ = _stopping_app("unreadable", monkeypatch)
+    other._tell_stopping()
+    return ("app-platform", "error", "platform: bad did not stop cleanly: RuntimeError: its stop cannot be read",
+            "RuntimeError")
+
+
+def _v10(app, monkeypatch):
+    other, _ = _stopping_app("raises", monkeypatch)
+    other._tell_stopping()
+    return ("app-platform", "warn", "platform: bad did not stop cleanly: RuntimeError: its servers would not end",
+            None)
+
+
+def _v11(app, monkeypatch):
+    other, p = _stopping_app("late", monkeypatch)
+    monkeypatch.setattr(app_module, "PLUGINS_DEADLINE_S", 0.05)
+    other.STOP_GRACE_S = 0.0
+    try:
+        other._tell_stopping()
+    finally:
+        p.go.set()
+    return ("app-platform", "warn", "platform: bad did not stop within", None)
+
+
+@pytest.mark.parametrize("site", [_v1, _v2, _v3, _v4, _v5, _v6, _v7, _v8, _v9, _v10, _v11],
+                         ids=["V1-raised", "V2-shares", "V3-idle", "V4-parts", "V5-runs-on", "V6-asks", "V7-not-ended",
+                              "V8-not-told", "V9-unreadable", "V10-failed", "V11-late"])
+def test_each_failure_line_is_written_at_its_level(folder, monkeypatch, site):
+    """M3: each line 0.43.0 leveled (app.py's `say` sites), driven through stand-ins, is a record at its level, a
+    fault caught in an `except` with its traceback; put back to info, the test fails (the review's R6, undo_levels)."""
+    app, _ = _app()
+    source, level, words, exc = site(app, monkeypatch)
+    assert logbook.terminal_end()
+    got = [r for r in recs(folder) if words in r["msg"]]
+    assert got, f"no record says {words!r}"
+    assert {(r["source"], r["level"]) for r in got} == {(source, level)}, got
+    if exc:
+        assert all(exc in r.get("exc", "") and "Traceback" in r["exc"] for r in got), got
+    else:
+        assert all("exc" not in r for r in got), got
