@@ -10,9 +10,10 @@ fails with it undone (tests/test_plugin_records.py; the checks in Desktop/planni
   it attached): a hook asked by name (`ask`, from the page or another plugin), its setup and its packages' update, and
   a hook asked as a job. What it logs is its own record, not the platform's, and so is each line of a child it starts
   (liminal-libs' children: target `child:<instance>`, at debug).
-- **A job's lines are its plugin's records** (`JobOutput`): each line its work gives the page's panel (a setup's step,
-  an install's lines) is also an info record of its plugin; a step that failed is its warning, a job that raised its
-  error. The platform's own line of a job, `platform: NAME's ACTION ended (...)`, is a warning when it failed.
+- **A job's lines are its plugin's records** (`job_output`): each line its work gives the page's panel (a setup's
+  step, an install's lines) is also an info record of its plugin; a step that failed is its warning, a job that raised
+  its error. The output is the library's Output as before (a test's stand-in for an older library is still taken).
+  The platform's own line of a job, `platform: NAME's ACTION ended (...)`, is a warning when it failed.
 - **A log's lines are the admin's alone** (N10 (a); Q7): a plugin's LOG_HOOKS (a model server's `log_of`: a server's
   last lines) are asked over HTTP only for the admin of the platform's login, its secret user signed in at this page
   (`is_admin`, as liminal-charts' panels ask it, T42); anyone else is refused (403, ADMIN_ONLY), as is every plugin

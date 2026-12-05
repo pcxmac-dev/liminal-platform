@@ -107,18 +107,28 @@ def say(log, level: str, text: str) -> None:
         pass
 
 
-class JobOutput(Output):
-    """A job's output (0.43.0, T43): each line its work gives it (`log(line)`, a setup's step, an install's lines) is
-    also its plugin's record at info (`echo`, the plugin's emitter), as it is shown on the page."""
+_TEED: dict = {}  # job_output's class for each output class (the library's Output, or a test's stand-in for an older)
 
-    def __init__(self, echo=None):
-        super().__init__()
-        self._echo = echo
 
-    def __call__(self, line: str) -> None:
-        super().__call__(line)
-        if self._echo is not None:
-            say(self._echo, "info", line)
+def job_output(echo=None):
+    """A job's output (0.43.0, T43): the library's Output (the one this module names when the job is made), each line
+    its work gives it (`log(line)`: a setup's step, an install's lines) also its plugin's record at info (`echo`, the
+    plugin's emitter), as it is shown on the page."""
+    base = Output
+    cls = _TEED.get(base)
+    if cls is None:
+        class JobOutput(base):
+            def __call__(self, line: str) -> None:
+                base.__call__(self, line)
+                echo = getattr(self, "_echo", None)
+                if echo is not None:
+                    say(echo, "info", line)
+        cls = _TEED.setdefault(base, JobOutput)
+    out = cls()
+    out._echo = echo
+    return out
+
+
 try:  # a preference read and kept through the login, the file the fallback (liminal-libs 1.88.0; Monday list item 21)
     from liminal_libs.apps.authorization import keep as keep_setting, keeps as keeps_settings, recall as recall_setting
 except ImportError:  # an older library: plugins.json alone, as before
@@ -721,7 +731,7 @@ class Setup:
         self.answer = None  # that answer, once it is in
         self.refused: HookRefused | None = None  # its refusal before its first line, naming what accepts it (an ask's)
         self.emitter = emitter_of(machine)  # 0.43.0 (T43): its plugin's; its lines and its records go there
-        self.output = JobOutput(self.emitter)
+        self.output = job_output(self.emitter)
         self.done: list[dict] | None = None
         self.error: str | None = None
         self.started = time.time()
