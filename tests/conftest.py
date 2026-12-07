@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import platform as py_platform
 import socket
 import subprocess
 import time
@@ -51,6 +52,9 @@ class Reached(BaseException):
     """A test reached for real what it must stand in for."""
 
 
+PROCESSOR = "a stand-in processor"  # 0.43.1: the processor's name every no_outside test reads (Python's is a process)
+
+
 @pytest.fixture
 def no_outside(monkeypatch):
     """No process started, no socket opened, bound or listened on, no name resolved for real (liminal-libs' shared
@@ -76,6 +80,10 @@ def no_outside(monkeypatch):
         monkeypatch.setattr(socket, name, refuse(f"socket.{name}"))
     for name in ("connect", "connect_ex", "sendto", "bind", "listen"):
         monkeypatch.setattr(socket.socket, name, refuse(f"socket.socket.{name}"))
+    # 0.43.1 (the T37d verify3's item 8): the machine's facts (facts(): the overview, a page's reads) name its processor
+    # by Python's platform.processor(), which on Linux runs `uname -p`, a process this guard refuses; its name is a
+    # stand-in's, the same on every system
+    monkeypatch.setattr(py_platform, "processor", lambda: PROCESSOR)
     yield reached
     assert not reached, f"the test reached the outside for real: {reached}"
 

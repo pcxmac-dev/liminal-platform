@@ -1957,8 +1957,7 @@ class PlatformApp(Platform):
                 "needs": answer, **self.api_card(m, on and state != "unmet"),
                 **self.internal_card(m, status if on and state != "unmet" else None)}
 
-    @staticmethod
-    def api_card(p, live: bool = True) -> dict:
+    def api_card(self, p, live: bool = True) -> dict:
         """What a plugin attaches to (0.20.0, plugin API 2.2: liminal-libs sources/apis.py; the user, 2026-11-11: "each
         plugin should reflect the the API its attached to, and present links that provide documentation ... it should
         also expose more of what the API is about"): its declarations and what it learned of them while it ran, asking
@@ -1972,8 +1971,8 @@ class PlatformApp(Platform):
             declared = []
         learned = {}
         if declared and live:
-            with logbook.use(emitter_of(p)):  # (0.43.0, the T43 verify's blocking 2: its api_facts in its emitter)
-                learned = apis_mod.facts_of(p)
+            with self._inside(p):  # (0.43.0, the T43 verify's blocking 2: its api_facts in its emitter; 0.43.1,
+                learned = apis_mod.facts_of(p)  # the T43 verify3's not blocking 4: this platform's records' app named)
         return {"pluginApi": str(getattr(p, "api", "") or ""), "apis": declared, "apiFacts": learned}
 
     # -- what a plugin shares with the platform, and what the platform shares itself (0.32.0; liminal-libs 1.63.0's

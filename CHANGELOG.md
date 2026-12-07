@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.43.1 (2026-12-07)
+
+The T43 verify3's follow-ups and the T37d verify3's item 8 (O17; Desktop/planning/logs/2026-12-05/t43/verify3.md and
+Desktop/planning/logs/2026-12-04/t37d/verify3.md; the checks in Desktop/planning/logs/2026-12-07/O17-followups/platform/).
+Each has a test that fails with it undone, on Windows and on Linux.
+
+- **A plugin's api_facts are asked inside the emitter this platform gives it** (the T43 verify3's not blocking 4):
+  `api_card` is no longer a staticmethod and asks through `_inside`, as every other call into a plugin, so the
+  records of a plugin never attached (enabled, not valid yet) name this platform as their app (`app-platform`), as its
+  status's do; before, `emitter_of(p)` named none. tests/test_plugin_records.py: a plugin never attached, its status
+  and its api_facts records each with the platform's app.
+- **Each of not_for_here's three sites has a test** (the T43 verify3's not blocking 1, its probe V3P2 taken in): a
+  plugin not for this machine in its own words, whose status says it does not apply, reaches `_own_words` from the
+  needs judged and from both of machine_status's sites, and every line it logs is its own record. With either of
+  machine_status's two put back to `needs.own_words` (outside its emitter) the test fails; before, only the helper
+  undone failed. The code is unchanged.
+- **The tests' guard stands in the processor's name** (the T37d verify3's item 8): conftest's `no_outside` gives
+  `platform.processor()` a stand-in's name on every system, since on Linux Python runs `uname -p` for it, a process the
+  guard refuses. test_page_draws.py (3 tests) and test_on_open.py (1), which read this machine's facts, now pass on
+  Linux; test_no_outside.py has the stand-in's own test (the facts start nothing, the name is the stand-in's).
+
 ## 0.43.0 (2026-12-05)
 
 T43 of D23 (Desktop/planning/logs/2026-12-03/net-logging/design-v2-final.md, §1.2, §3.6, §5.3 and N10 (a)): the

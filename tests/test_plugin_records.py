@@ -23,6 +23,10 @@ not_for_here, its api_facts and its detach in its emitter (blocking 2); a line a
 a line written in pieces held TEE_HELD at the most (not blocking 2); a blank line a job writes no record (not blocking
 9).
 
+0.43.1, the T43 verify3's (Desktop/planning/logs/2026-12-05/t43/verify3.md), at the very end: not_for_here asked inside
+its emitter at each of its three sites (not blocking 1, the verify's V3P2), and what a plugin never attached learned of
+its APIs recorded with this platform's name as its app (not blocking 4).
+
 Stand-ins: a plugin, the login (conftest's PersonLogin, and an admin's here); nothing is served, no port is opened, no
 process is started (conftest's no_outside). Every folder is the test's own; the process's Terminal is ended after each
 test."""
@@ -919,3 +923,96 @@ def test_a_blank_line_a_job_writes_is_no_record():
     out.write("one\n\n  \r\ntwo\n")
     out.finish()
     assert heard == ["one", "two"]
+
+
+# -- the T43 verify3's not blocking 1 and 4 (0.43.1) -------------------------------------------------------------------
+class Away(MachinePlugin):
+    """Not for this machine in its own words, and its status says it does not apply: each of its calls logs a line
+    (the T43 verify3's V3P2)."""
+
+    name, title, about, api, order = "away", "An away", "a stand-in", "2.2", 991
+
+    def present(self):
+        return True
+
+    def status(self):
+        logbook.CURRENT("away: its status")
+        return {"present": True, "valid": False, "applies": False, "why": "the stand-in's: not here"}
+
+    def not_for_here(self):
+        logbook.CURRENT("away: why it is not for here")
+        return "it runs only on the stand-in's other machine"
+
+
+def test_not_for_here_is_asked_inside_its_emitter_at_each_of_its_three_sites(folder, monkeypatch):
+    """The T43 verify3's not blocking 1 (its V3P2): the platform asks a plugin's own words of why it is not for this
+    machine (_own_words) at three sites, the needs judged (_judged), and machine_status twice (whether to ask its status
+    again, and whether its status's `applies: False` is in its own words). Each is reached for a plugin not for here in
+    its own words whose status says it does not apply, and every line it logs is its own record, so a site put back to
+    needs.own_words (outside its emitter) fails here."""
+    import sys
+
+    sites = []
+    real = app_module.PlatformApp._own_words
+
+    def counted(self, p):
+        sites.append(sys._getframe(1).f_lineno)
+        return real(self, p)
+
+    monkeypatch.setattr(app_module.PlatformApp, "_own_words", counted)
+    p = Away()
+    app = PlatformApp(log=lambda m: None, machines={"away": p}, assistants={})
+    try:
+        app.attach(p)
+        code, answer = _api(app, "GET", "/api/machines/away")
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = [(r["source"], r["msg"]) for r in recs(folder) if r["msg"].startswith("away:")]
+    assert code == 200 and answer.get("state") == "unmet", answer
+    assert len(set(sites)) == 3, sites  # (_judged's, and machine_status's two, each reached)
+    assert sum(1 for _, m in got if m == "away: why it is not for here") >= 3, got
+    assert got and all(src == "plugin-away" for src, _ in got), got
+
+
+class Fresh(MachinePlugin):
+    """Enabled, never attached, not valid yet (its first setup), an API declared: its status and what it learned of its
+    APIs each log a line (the T43 verify3's V3P3)."""
+
+    name, title, about, api, order = "fresh", "A fresh one", "a stand-in", "2.2", 992
+
+    def present(self):
+        return True
+
+    def status(self):
+        logbook.CURRENT("fresh: its status")
+        return {"present": True, "valid": False, "summary": "not set up yet", "why": "its first setup"}
+
+    def api_facts(self):
+        logbook.CURRENT("fresh: what it learned of its APIs")
+        return {}
+
+
+def test_what_a_plugin_never_attached_learned_of_its_apis_names_this_platform(folder, monkeypatch):
+    """The T43 verify3's not blocking 4: api_card asks a plugin's api_facts inside the emitter this platform gives it
+    (_inside: `plugin-<name>`, the platform's records' app named, log_app), as it asks its status; before 0.43.1 it was
+    a staticmethod whose emitter_of(p) named no app, so a plugin never attached (its own `log` not an emitter yet) gave
+    its api_facts' record with none."""
+    from liminal_libs.sources.apis import Api, Link
+
+    api = Api(name="Stand-in API", maker="Stand-in", about="What the stand-in offers.", kind="rest",
+              base="https://api.example.org/v1", links=(Link("Reference", "https://docs.example.org/api",
+                                                             "reference"),), verified="2026-12-07")
+    monkeypatch.setattr(Fresh, "apis", (api,), raising=False)
+    p = Fresh()
+    app = PlatformApp(log=lambda m: None, machines={"fresh": p}, assistants={})
+    try:
+        code, answer = _api(app, "GET", "/api/machines/fresh")
+        attached = app.plugin("fresh") is not None
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = sorted({(r["source"], r.get("app") or "-", r["msg"]) for r in recs(folder) if r["msg"].startswith("fresh:")})
+    assert code == 200 and not attached and answer.get("apis"), answer
+    assert got == [("plugin-fresh", "app-platform", "fresh: its status"),
+                   ("plugin-fresh", "app-platform", "fresh: what it learned of its APIs")], got

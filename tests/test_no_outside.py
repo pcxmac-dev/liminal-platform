@@ -8,6 +8,7 @@ keeps an app built with no login from reading this user's saved variables (on Wi
 from __future__ import annotations
 
 import os
+import platform as py_platform
 import socket
 import subprocess
 import threading
@@ -16,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import HOSTS_VARIABLE, Reached, Wall, sock
+from conftest import HOSTS_VARIABLE, PROCESSOR, Reached, Wall, sock
 
+from liminal_platform import app as app_module
 from liminal_platform.app import PlatformApp
 
 pytestmark = pytest.mark.usefixtures("no_outside")
@@ -57,6 +59,16 @@ def test_a_connection_a_listener_or_a_lookup_for_real_is_refused(no_outside):
                                                      "socket.socket.connect", "socket.socket.bind",
                                                      "socket.socket.listen"]
     no_outside.clear()
+
+
+def test_the_processors_name_is_a_stand_ins_and_the_machines_facts_start_nothing(no_outside):
+    """0.43.1 (the T37d verify3's item 8): Python's platform.processor() runs `uname -p` on Linux, so a test that reads
+    this machine's facts (the overview, a page's reads: facts()) reached a process there and failed at the guard
+    (test_page_draws.py, test_on_open.py). The guard stands the processor's name in, on every system: its own words
+    are read, and the facts the platform makes of this machine start nothing."""
+    assert py_platform.processor() == PROCESSOR
+    assert app_module.facts()["processor"] == PROCESSOR
+    assert no_outside == []
 
 
 def test_a_stand_in_handed_to_the_code_is_untouched():
