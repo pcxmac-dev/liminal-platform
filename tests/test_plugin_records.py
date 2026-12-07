@@ -1041,9 +1041,9 @@ def test_what_an_assistant_never_attached_learned_of_its_apis_names_this_platfor
     from liminal_libs.sources.apis import Api, Link
     from liminal_libs.sources.plugin import PlatformPlugin
 
-    api = Api(name="Stand-in API", maker="Stand-in", about="What the stand-in offers.", kind="rest",
-              base="https://api.example.org/v1", links=(Link("Reference", "https://docs.example.org/api",
-                                                             "reference"),), verified="2026-12-07")
+    declared = Api(name="Stand-in API", maker="Stand-in", about="What the stand-in offers.", kind="rest",
+                   base="https://api.example.org/v1", links=(Link("Reference", "https://docs.example.org/api",
+                                                                  "reference"),), verified="2026-12-07")
 
     class Botty(PlatformPlugin):
         KIND = "assistant"
@@ -1051,7 +1051,7 @@ def test_what_an_assistant_never_attached_learned_of_its_apis_names_this_platfor
         ICON = "copilot"
         default_model = "botty-1"
         key_names = ("BOTTY_API_KEY",)
-        apis = (api,)
+        apis = (declared,)  # (not `api`: the class's own `api` is its plugin API's version)
 
         def keys_set(self, settings):
             logbook.CURRENT("botty: keys_set")
