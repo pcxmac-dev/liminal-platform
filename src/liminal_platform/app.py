@@ -174,7 +174,7 @@ def job_output(echo=None):
                 finally:
                     self._calling.inside = False
                 echo = getattr(self, "_echo", None)
-                if echo is not None:
+                if echo is not None and (not isinstance(line, str) or line.strip()):  # (0.43.1: a blank one, none)
                     say(echo, "info", line)
 
             def write(self, text: str) -> None:
@@ -194,7 +194,7 @@ def job_output(echo=None):
             def finish(self) -> None:
                 with self._teeing:
                     held, self._tee_held = self._tee_held, ""
-                if held and getattr(self, "_echo", None) is not None:
+                if held.strip() and getattr(self, "_echo", None) is not None:  # (0.43.1: a tail of spaces, none)
                     say(self._echo, "info", held.rstrip("\r"))
                 base.finish(self)
         cls = _TEED.setdefault(base, JobOutput)

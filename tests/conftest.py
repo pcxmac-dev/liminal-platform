@@ -52,7 +52,16 @@ class Reached(BaseException):
     """A test reached for real what it must stand in for."""
 
 
-PROCESSOR = "a stand-in processor"  # 0.43.1: the processor's name every no_outside test reads (Python's is a process)
+PROCESSOR = "a stand-in processor"  # 0.43.1: the processor's name every test reads (Python's is a process on Linux)
+
+
+@pytest.fixture(autouse=True)
+def stand_in_processor(monkeypatch):
+    """Every test (0.43.1; the T37d verify3's item 8, the O17 review's 3): the machine's facts (facts(): the overview,
+    a page's reads, the command line's status) name its processor by Python's platform.processor(), which on Linux runs
+    `uname -p`, a process no test may start (no_outside refuses it; a test without that guard started it for real:
+    test_cli's status). Its name is a stand-in's, the same on every system, for every test."""
+    monkeypatch.setattr(py_platform, "processor", lambda: PROCESSOR)
 
 
 @pytest.fixture
@@ -80,10 +89,8 @@ def no_outside(monkeypatch):
         monkeypatch.setattr(socket, name, refuse(f"socket.{name}"))
     for name in ("connect", "connect_ex", "sendto", "bind", "listen"):
         monkeypatch.setattr(socket.socket, name, refuse(f"socket.socket.{name}"))
-    # 0.43.1 (the T37d verify3's item 8): the machine's facts (facts(): the overview, a page's reads) name its processor
-    # by Python's platform.processor(), which on Linux runs `uname -p`, a process this guard refuses; its name is a
-    # stand-in's, the same on every system
-    monkeypatch.setattr(py_platform, "processor", lambda: PROCESSOR)
+    # 0.43.1 (the T37d verify3's item 8): the processor's name a test reads is stand_in_processor's (below, autouse), so
+    # the machine's facts start no `uname -p` here
     yield reached
     assert not reached, f"the test reached the outside for real: {reached}"
 

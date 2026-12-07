@@ -23,6 +23,20 @@ def test_status_and_a_machine_from_the_command_line(monkeypatch, capsys):
     assert cli.main(["machine", "nothing", "status"]) == 2 and "no machine plugin named" in capsys.readouterr().err
 
 
+def test_the_command_lines_status_reads_the_stand_in_processor(monkeypatch, capsys):
+    """0.43.1 (the O17 review's 3): this file has no no_outside, and `status` reads this machine's facts, whose
+    processor's name is Python's platform.processor(), a `uname -p` started on Linux. Every test stands it in
+    (conftest's stand_in_processor, autouse), so the status prints the stand-in's facts and nothing is started."""
+    import platform as py_platform
+
+    from conftest import PROCESSOR
+
+    assert py_platform.processor() == PROCESSOR
+    assert cli.facts()["processor"] == PROCESSOR
+    monkeypatch.setattr(cli, "_app", lambda log=print: PlatformApp(log=lambda m: None, machines={}))
+    assert cli.main(["status"]) == 0 and "cpus" in capsys.readouterr().out
+
+
 def test_a_machine_disabled_and_enabled_from_the_command_line(monkeypatch, capsys):
     box = Box()
     monkeypatch.setattr(cli, "_app", lambda log=print: PlatformApp(log=lambda m: None, machines={"box": box}))

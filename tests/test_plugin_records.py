@@ -24,8 +24,9 @@ a line written in pieces held TEE_HELD at the most (not blocking 2); a blank lin
 9).
 
 0.43.1, the T43 verify3's (Desktop/planning/logs/2026-12-05/t43/verify3.md), at the very end: not_for_here asked inside
-its emitter at each of its three sites (not blocking 1, the verify's V3P2), and what a plugin never attached learned of
-its APIs recorded with this platform's name as its app (not blocking 4).
+its emitter at each of its three sites (not blocking 1, the verify's V3P2), what a plugin never attached learned of its
+APIs recorded with this platform's name as its app (not blocking 4: a machine and an assistant), and no blank record of
+a line a job logs or of a tail of spaces at its end (not blocking 6).
 
 Stand-ins: a plugin, the login (conftest's PersonLogin, and an admin's here); nothing is served, no port is opened, no
 process is started (conftest's no_outside). Every folder is the test's own; the process's Terminal is ended after each
@@ -925,6 +926,21 @@ def test_a_blank_line_a_job_writes_is_no_record():
     assert heard == ["one", "two"]
 
 
+def test_a_blank_line_a_job_logs_or_a_tail_of_spaces_is_no_record():
+    """The T43 verify3's not blocking 6 (its V3P4; the O17 review's RP4): a job's other two ways gave a blank record,
+    a line logged (`log("")`, `log("   ")`) and a tail of spaces held at its end (`finish`); since 0.43.1 neither does,
+    as `write`'s blank lines do not. The page is shown every line as before: the records alone leave them out."""
+    heard = []
+    out = app_module.job_output(heard.append)
+    out("")
+    out("   ")
+    out("a step's line")
+    out.write("one\n\n  \r\n")
+    out.write("   ")
+    out.finish()
+    assert heard == ["a step's line", "one"], heard
+
+
 # -- the T43 verify3's not blocking 1 and 4 (0.43.1) -------------------------------------------------------------------
 class Away(MachinePlugin):
     """Not for this machine in its own words, and its status says it does not apply: each of its calls logs a line
@@ -1016,3 +1032,51 @@ def test_what_a_plugin_never_attached_learned_of_its_apis_names_this_platform(fo
     assert code == 200 and not attached and answer.get("apis"), answer
     assert got == [("plugin-fresh", "app-platform", "fresh: its status"),
                    ("plugin-fresh", "app-platform", "fresh: what it learned of its APIs")], got
+
+
+def test_what_an_assistant_never_attached_learned_of_its_apis_names_this_platform(folder):
+    """The T43 verify3's not blocking 4 at api_card's other caller (the O17 review's RP3): an AI assistant never
+    attached (no key: invalid), an API declared, asked through assistant_status. Before 0.43.1 its api_facts record
+    named no app ('plugin-botty', '-'), beside its keys_set and served records' `app-platform`."""
+    from liminal_libs.sources.apis import Api, Link
+    from liminal_libs.sources.plugin import PlatformPlugin
+
+    api = Api(name="Stand-in API", maker="Stand-in", about="What the stand-in offers.", kind="rest",
+              base="https://api.example.org/v1", links=(Link("Reference", "https://docs.example.org/api",
+                                                             "reference"),), verified="2026-12-07")
+
+    class Botty(PlatformPlugin):
+        KIND = "assistant"
+        name, title, about, api, vendor = "botty", "A botty", "a stand-in assistant", "2.2", "Bots"
+        ICON = "copilot"
+        default_model = "botty-1"
+        key_names = ("BOTTY_API_KEY",)
+        apis = (api,)
+
+        def keys_set(self, settings):
+            logbook.CURRENT("botty: keys_set")
+            return False
+
+        def served(self, settings):
+            logbook.CURRENT("botty: served")
+            return False
+
+        def free_note(self, settings):
+            return ""
+
+        def api_facts(self):
+            logbook.CURRENT("botty: what it learned of its APIs")
+            return {}
+
+    bot = Botty()
+    app = PlatformApp(log=lambda m: None, machines={}, assistants={"botty": bot}, settings=lambda: object())
+    try:
+        a = app.assistant_status(bot)
+        attached = app.plugin("botty") is not None
+    finally:
+        app.stop()
+    assert logbook.terminal_end()
+    got = sorted({(r["source"], r.get("app") or "-", r["msg"]) for r in recs(folder) if r["msg"].startswith("botty:")})
+    assert not attached and a.get("apis") and a.get("state") == "invalid", a
+    assert ("plugin-botty", "app-platform", "botty: what it learned of its APIs") in got, got
+    assert all(src == "plugin-botty" and app_ == "app-platform" for src, app_, _ in got), got
