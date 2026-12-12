@@ -53,8 +53,6 @@ def offline(monkeypatch, tmp_path, no_outside):
     monkeypatch.setattr(deployment, "_mode", None)
     monkeypatch.setattr(deployment, "_log", lambda message: None)
     monkeypatch.setattr(deployment, "_euid", lambda: 1000)
-    monkeypatch.setattr(deployment, "_local_presence", lambda: True)
-    monkeypatch.setattr(deployment, "_tunnel", lambda: False)
     # The registry imports urllib3, which probes IPv6 by binding ::1 at import.
     monkeypatch.setattr(socket, "has_ipv6", False)
 

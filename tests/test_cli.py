@@ -99,7 +99,7 @@ def test_serve_checks_deployment_before_plugins_and_skips_host_services(monkeypa
         return app
 
     app = PlatformApp(log=lambda line: None, machines={}, assistants={}, once=True)
-    monkeypatch.delenv("LIMINAL_DEPLOYMENT")
+    monkeypatch.setenv("LIMINAL_DEPLOYMENT", "hosted")  # libs 1.121.1: unset is desktop (the user's rule)
     monkeypatch.setattr(cli, "_app", attach)
     monkeypatch.setattr(cli, "Logger", lambda *a, **kw: app.log)
     monkeypatch.setattr(cli, "end_on_signals", lambda ending: None)
