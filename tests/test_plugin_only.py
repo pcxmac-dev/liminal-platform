@@ -132,7 +132,7 @@ def test_over_http_it_is_refused_whatever_the_login_says():
             assert said == {"error": words, "words": words}
         status, said = _api(app, "POST", "/api/machines/minter/job", {"action": "hook", "hook": "batch", "args": []})
         assert status == 403 and said["words"].startswith("minter's batch is asked only by another plugin")
-        assert minter.asked == [] and "minter" not in app._setups and seen == []  # nothing asked, the login neither
+        assert minter.asked == [] and not app._workers and seen == []  # nothing asked, the login neither
         assert _api(app, "POST", "/api/machines/minter/ask", {"hook": "look", "args": []}) == (
             200, {"answer": {"seen": True}})  # a hook in neither word: asked as ever
     finally:
@@ -234,13 +234,13 @@ class Reacher(Harness):
 def test_the_word_never_opens_a_hook_the_platform_asks_by_no_name():
     """The reviewer's finding (2026-11-19): PLUGIN_ONLY_HOOKS narrows who asks a hook, yet naming in it the hook a
     plugin's route hands requests to (RPC_HOOK), or one of NOT_ASKED (a command, its setup, its settings, a scan),
-    let every other plugin ask it by name, as no plugin could before. Those stay refused (400); a hook the platform
-    asks by name stays another plugin's to ask."""
+    let every other plugin ask it by name, as no plugin could before. Even with admin proof these are refused (400).
+    A hook the platform asks by name stays another plugin's to ask."""
     wide, reacher = Wide(), Reacher()
     app = _apps(wide, reacher)
     try:
         for hook, args in (("rpc", ["POST", {}, {}, None]), ("run", ["echo", "hi"]), ("setup", [])):
-            with pytest.raises(Refused) as refused:
+            with app.authorize_hook(None, wide, hook), pytest.raises(Refused) as refused:
                 reacher.reach(hook, args)
             assert refused.value.status == 400 and refused.value.reason.startswith(f"wide is not asked {hook!r} here")
         assert wide.asked == []

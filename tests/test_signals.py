@@ -287,8 +287,10 @@ def test_the_serve_command_ends_by_a_signal_and_stops_the_platform(monkeypatch, 
     from liminal_libs import logs
 
     out = capsys.readouterr().out
-    printed = logs.parse(out)  # stamped, as the log's lines are (0.42.5)
-    assert out.count("\n") == 1 and printed.at is not None and printed.source == "app-platform"  # (D23's, 0.42.6)
+    mode, address = out.splitlines()
+    assert logs.parse(mode).text == "serving clients in desktop mode"
+    printed = logs.parse(address)  # stamped, as the log's lines are (0.42.5)
+    assert printed.at is not None and printed.source == "app-platform"  # (D23's, 0.42.6)
     assert printed.text == "platform: its page at port 8775 (Ctrl+C to stop)"
     assert callable(signals.handlers[15]) and callable(signals.handlers[1])  # kept until the process ends
     signals.send(15)  # one more as the process ends (atexit stopping the children): nothing raised

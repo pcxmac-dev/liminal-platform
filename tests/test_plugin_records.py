@@ -4,8 +4,8 @@ platform's plugins through the Terminal path.
 - What the platform asks of a plugin (a hook by name, its setup, a hook as a job) runs inside the plugin's emitter
   (`plugin-<name>`), so what it logs, and what the children it starts print (liminal-libs' children: target
   `child:<name>`), are its own records, not the platform's.
-- A job's lines (its setup's steps, an install's lines) are also its plugin's records at info, and its failures its
-  warnings and errors; the platform's own line of a job that failed is a warning.
+- Since 0.44.0 (D61) a job's output and failure detail belong only to its user. The platform still records
+  elapsed time and outcome, with a warning on failure. The plugin can write its own records separately.
 - A plugin's hooks whose answer is a log's lines (LOG_HOOKS: a model server's log_of) are the admin's alone (N10 (a),
   Q7): asked over HTTP only for the login's admin (its secret user, signed in at this page), refused (403) to anyone
   else, to every other plugin, and as a job.
@@ -14,19 +14,16 @@ platform's plugins through the Terminal path.
 The T43 review's fixes (Desktop/planning/logs/2026-12-05/t43/review.md), below the last section: every call into a
 plugin inside its emitter (M1: an agent's request, its status and presence, a check, a settings change, its terminal,
 the stop), a plugin never attached (m1), no admin's right handed on to a plugin (m2), a service's log hook its owner
-asks (M2), each leveled failure line at its level (M3), a raise's traceback (m4), a LOG_HOOKS written as one string
-(m6), the route's refusal noted (n3), a job's output written in pieces (n7).
+asks (M2), each leveled failure line at its level (M3), a LOG_HOOKS written as one string
+(m6), the route's refusal noted (n3).
 
 The T43 verify's (Desktop/planning/logs/2026-12-05/t43/verify.md), at the end: a terminal's title, what a plugin
 shares and an assistant's validity each in its emitter (not blocking 1, the verify's probe); a plugin's instances, its
-not_for_here, its api_facts and its detach in its emitter (blocking 2); a line a job gives by log(line) one record, and
-a line written in pieces held TEE_HELD at the most (not blocking 2); a blank line a job writes no record (not blocking
-9).
+not_for_here, its api_facts and its detach in its emitter (blocking 2).
 
 0.43.1, the T43 verify3's (Desktop/planning/logs/2026-12-05/t43/verify3.md), at the very end: not_for_here asked inside
 its emitter at each of its three sites (not blocking 1, the verify's V3P2), what a plugin never attached learned of its
-APIs recorded with this platform's name as its app (not blocking 4: a machine and an assistant), and no blank record of
-a line a job logs or of a tail of spaces at its end (not blocking 6).
+APIs recorded with this platform's name as its app (not blocking 4: a machine and an assistant).
 
 Stand-ins: a plugin, the login (conftest's PersonLogin, and an admin's here); nothing is served, no port is opened, no
 process is started (conftest's no_outside). Every folder is the test's own; the process's Terminal is ended after each
@@ -43,6 +40,7 @@ import pytest
 from liminal_libs import logbook
 from liminal_libs.machines import MachinePlugin
 from liminal_libs.machines import children
+from liminal_libs.machines.terminal import Output
 
 from conftest import api_answer as _api
 
@@ -121,10 +119,17 @@ def _app(lines=None):
 
 
 def _ended(app, name="teller") -> dict:
-    job = app._setups[name]
+    job = app._work(None).job(name)
+    assert job is not None
     job.thread.join(10)
     assert not job.thread.is_alive(), "the job never ended"
     return job.describe()
+
+
+def _shared(app, folder, lines):
+    """Include every field of each record, including any exception or traceback."""
+    assert logbook.terminal_end()
+    return json.dumps([lines, app.traffic.recent(), recs(folder)])
 
 
 # -- a plugin's records ------------------------------------------------------------------------------------------------
@@ -139,36 +144,36 @@ def test_a_hook_asked_through_the_platform_logs_under_its_plugin(folder):
     assert len(told) == 2 and {(r["source"], r["app"]) for r in told} == {("plugin-teller", "app-platform")}
 
 
-def test_a_setups_lines_and_failures_are_its_plugins_records(folder):
-    app, _ = _app()
+def test_setup_keeps_its_lines_and_failed_step_private_and_logs_the_outcome(folder):
+    lines = []
+    app, _ = _app(lines)
     assert _api(app, "POST", "/api/machines/teller/setup", {})[0] == 202
-    _ended(app)
-    assert logbook.terminal_end()
+    job = _ended(app)
+    assert job["lines"] == ["step one"] and job["done"][-1]["said"] == "no room left"
+    shared = _shared(app, folder, lines)
+    assert "step one" not in shared and "no room left" not in shared
     got = recs(folder)
     mine = [(r["level"], r["msg"]) for r in got if r["source"] == "plugin-teller"]
-    assert ("info", "step one") in mine and ("warn", "a warning of the setup's own") in mine
-    assert ("warn", "setup: two failed: no room left") in mine
+    assert ("warn", "a warning of the setup's own") in mine
     ended = [r for r in got if r["msg"].startswith("platform: teller's setup ended (failed)")]
     assert len(ended) == 1 and (ended[0]["source"], ended[0]["level"]) == ("app-platform", "warn")
 
 
 def test_a_hook_as_a_job_runs_inside_its_plugins_emitter(folder):
-    app, _ = _app()
+    lines = []
+    app, _ = _app(lines)
     assert _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "work", "args": []})[0] == 202
-    assert _ended(app)["ok"] is True
-    assert logbook.terminal_end()
+    job = _ended(app)
+    assert job["ok"] is True and job["lines"] == ["working"] and job["answer"]["said"] == "worked"
+    shared = _shared(app, folder, lines)
+    assert "working" not in shared and "worked" not in shared
     got = [(r["source"], r["level"], r["msg"]) for r in recs(folder)]
-    assert ("plugin-teller", "info", "working") in got and ("plugin-teller", "info", "from inside the job") in got
+    assert ("plugin-teller", "info", "from inside the job") in got
     ended = [r for r in recs(folder) if r["msg"].startswith("platform: teller's work ended (ok)")]
     assert len(ended) == 1 and ended[0]["level"] == "info"
 
 
 # -- a log's lines, the admin's alone ----------------------------------------------------------------------------------
-class _Session:
-    def __init__(self, admin):
-        self.admin = admin
-
-
 class _Person:
     def __init__(self, session):
         self.session = session
@@ -176,14 +181,14 @@ class _Person:
 
 def _with_admin(person, monkeypatch, admin: bool | None):
     """The stand-in login, saying who is signed in: the admin (True), another user (False), nobody (None)."""
-    monkeypatch.setattr(person, "user_login", lambda self, handler: _Person(None if admin is None else _Session(admin)),
-                        raising=False)
-    monkeypatch.setattr(person, "is_admin", lambda self, s: s is not None and s.admin is True, raising=False)
+    verified = person.is_admin
+    monkeypatch.setattr(person, "user_login", lambda self, handler: _Person(None if admin is None else self.session(handler)))
+    monkeypatch.setattr(person, "is_admin", lambda self, s: admin is True and verified(self, s))
 
 
 @pytest.mark.parametrize("admin", [False, None, "no login's word"])
 def test_a_log_hook_is_refused_to_anyone_but_the_admin(folder, person, monkeypatch, admin):
-    if admin != "no login's word":  # (the stand-in as it is says nothing of an admin)
+    if admin != "no login's word":  # The default stand-in supplies no user_login session.
         _with_admin(person, monkeypatch, admin)
     app, teller = _app()
     status, out = _api(app, "POST", "/api/machines/teller/ask", {"hook": "log_of", "args": ["default"]})
@@ -202,8 +207,7 @@ def test_the_admin_reads_a_log_hook_and_no_plugin_and_no_job_does(folder, person
     assert refused.value.status == 403 and teller.read == 1
     status, out = _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "log_of",
                                                                  "args": ["default"]})
-    assert status == 400 and teller.read == 1 and "teller" not in app._setups  # (never as a job: its lines
-    # would be any reader's of the job, though the plugin names it among its JOB_HOOKS)
+    assert status == 400 and teller.read == 1 and app._work(None).job("teller") is None
     assert app_module.log_hooks(teller) == ("log_of",) and app_module.log_hooks(object()) == ()
 
 
@@ -355,19 +359,17 @@ class Plain(MachinePlugin):
 
 
 def test_the_setup_of_a_plugin_never_attached_is_its_plugins(folder):
-    """m1 (the review's P3; §7's T43 check, 'a plugin's setup records under its source'): a plugin enabled and not
-    valid yet is not attached, its `log` still logbook.CURRENT: its setup's lines are its records all the same."""
+    """Even before attach, a plugin's own emitter and the setup's private output remain separate."""
     plain = Plain()
     app = PlatformApp(log=lambda m: None, machines={"plain": plain}, assistants={})
     try:
         assert _api(app, "POST", "/api/machines/plain/setup", {})[0] == 202
-        _ended(app, "plain")
+        assert _ended(app, "plain")["lines"] == ["plain: step one"]
     finally:
         app.stop()
     assert logbook.terminal_end()
     got = sorted({(r["source"], r["app"], r["msg"]) for r in recs(folder) if r["msg"].startswith("plain:")})
-    assert got == [("plugin-plain", "app-platform", "plain: its own line in its setup"),
-                   ("plugin-plain", "app-platform", "plain: step one")]
+    assert got == [("plugin-plain", "app-platform", "plain: its own line in its setup")]
     assert app_module.emitter_of(object()) is None and app_module.emitter_of(plain).source == "plugin-plain"
 
 
@@ -525,30 +527,29 @@ class Raiser(Teller):
         return {"said": "written", "ok": True}
 
 
-def test_a_job_that_raised_is_its_plugins_error_with_its_traceback(folder):
-    """m4: a job that raised is said where it was caught, an error record of its plugin with its traceback, once."""
+def test_a_jobs_exception_and_traceback_stay_out_of_shared_records(folder):
+    lines = []
     raiser = Raiser()
-    app = PlatformApp(log=lambda m: None, machines={"teller": raiser}, assistants={})
+    app = PlatformApp(log=lines.append, machines={"teller": raiser}, assistants={})
     app.attach(raiser)
     assert _api(app, "POST", "/api/machines/teller/setup", {})[0] == 202
-    _ended(app)
-    assert logbook.terminal_end()
-    failed = [r for r in recs(folder) if r["msg"].startswith("setup failed:")]
-    assert len(failed) == 1 and (failed[0]["source"], failed[0]["level"]) == ("plugin-teller", "error")
-    assert failed[0]["msg"] == "setup failed: RuntimeError: no room on the disk"
-    assert "RuntimeError: no room on the disk" in failed[0].get("exc", "") and "Traceback" in failed[0]["exc"]
+    job = _ended(app)
+    assert job["lines"] == ["before the fault"] and job["error"] == "RuntimeError: no room on the disk"
+    shared = _shared(app, folder, lines)
+    assert "before the fault" not in shared and "no room on the disk" not in shared
+    assert "Traceback" not in shared
 
 
-def test_a_jobs_text_written_in_pieces_is_its_plugins_records_a_line_each(folder):
-    """n7: text a job writes to its output (Output.write) is teed too, a record a line, the last one at its end."""
+def test_a_jobs_text_written_in_pieces_stays_private_even_at_the_end(folder):
+    lines = []
     raiser = Raiser()
-    app = PlatformApp(log=lambda m: None, machines={"teller": raiser}, assistants={})
+    app = PlatformApp(log=lines.append, machines={"teller": raiser}, assistants={})
     app.attach(raiser)
     assert _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "work", "args": []})[0] == 202
-    assert _ended(app)["ok"] is True
-    assert logbook.terminal_end()
-    mine = [r["msg"] for r in recs(folder) if r["source"] == "plugin-teller" and r["level"] == "info"]
-    assert mine == ["half a line, then its end", "and one more", "not ended"]
+    job = _ended(app)
+    assert job["ok"] is True and job["lines"] == ["half a line, then its end", "and one more", "not ended"]
+    shared = _shared(app, folder, lines)
+    assert all(piece not in shared for piece in ("half a line", "then its end", "and one more", "not ended"))
 
 
 # -- M3: each leveled failure line at its level ------------------------------------------------------------------------
@@ -603,7 +604,7 @@ def _v1(app, monkeypatch):
     raiser_app.attach(raiser)
     assert _api(raiser_app, "POST", "/api/machines/teller/setup", {})[0] == 202
     _ended(raiser_app)
-    return ("plugin-teller", "error", "setup failed: RuntimeError: no room on the disk", "RuntimeError")
+    return ("app-platform", "warn", "platform: teller's setup ended (failed)", None)
 
 
 def _v2(app, monkeypatch):
@@ -641,16 +642,17 @@ def _stuck_app(action):
         assert _api(app, "POST", "/api/machines/teller/setup", {})[0] == 202
     else:
         assert _api(app, "POST", "/api/machines/teller/job", {"action": "hook", "hook": "work", "args": []})[0] == 202
-    return app, stuck
+    return app, stuck, app._work(None).job("teller").thread
 
 
 def _v5(app, monkeypatch):
-    other, stuck = _stuck_app("setup")
+    other, stuck, thread = _stuck_app("setup")
     try:
         other._wind_down(deadline=time.monotonic() + 0.05)
     finally:
         stuck.go.set()
-        _ended(other)
+        thread.join(10)
+        assert not thread.is_alive()
     return ("app-platform", "warn", "platform: teller's setup runs on as the platform stops", None)
 
 
@@ -666,12 +668,13 @@ def _v6(app, monkeypatch):
 
 
 def _v7(app, monkeypatch):
-    other, stuck = _stuck_app("job")
+    other, stuck, thread = _stuck_app("job")
     try:
         other._wind_down(deadline=time.monotonic() + 0.1)
     finally:
         stuck.go.set()
-        _ended(other)
+        thread.join(10)
+        assert not thread.is_alive()
     return ("app-platform", "warn", "platform: teller's work has not ended", None)
 
 
@@ -733,15 +736,11 @@ def test_each_failure_line_is_written_at_its_level(folder, monkeypatch, site):
 
 
 # -- the T43 verify's: the wraps no test caught undone (not blocking 1, its probe), and blocking 2 --------------------
-class _Out:
-    end = 0
-
-
 class FakeTerm:
     """A stand-in terminal: no process."""
 
     def __init__(self, argv, title):
-        self.argv, self.title, self.closed, self.output, self.seen = argv, title, False, _Out(), time.monotonic()
+        self.argv, self.title, self.closed, self.output, self.seen = argv, title, False, Output(), time.monotonic()
 
     @property
     def alive(self):
@@ -893,52 +892,37 @@ def test_its_instances_not_for_here_api_facts_and_detach_run_inside_its_emitter(
     assert all(src == "plugin-resid" for src, _ in got), got
 
 
-# -- the T43 verify's not blocking 2 and 9: a job's output, teed -------------------------------------------------------
-def test_a_line_a_job_gives_by_log_is_one_record(folder):
-    """n7's guard: the library's Output.__call__ writes its line through write, which tees; the line is one record."""
-    logbook.terminal_start(logbook.Identity("app-platform", "app"))
-    out = app_module.job_output(logbook.emitter_for("plugin-vq", kind="plugin"))
-    out("a step's line")
-    out.write("written text\n")
-    out.finish()
-    assert logbook.terminal_end()
-    assert [r["msg"] for r in recs(folder) if r["source"] == "plugin-vq"] == ["a step's line", "written text"]
+# -- D61. The private job panel still sees the original bytes and results. ---------------------------------------------
+def test_setup_step_values_are_not_recorded_in_the_log_or_traffic(folder):
+    lines = []
+    app, _ = _app(lines)
+    steps = ["personal step value"]
+    assert _api(app, "POST", "/api/machines/teller/setup", {"steps": steps})[0] == 202
+    assert _ended(app)["steps"] == steps
+    assert steps[0] not in _shared(app, folder, lines)
 
 
-def test_a_line_written_in_pieces_is_held_up_to_its_bound():
-    heard = []
-    out = app_module.job_output(heard.append)
-    piece = "x" * (app_module.TEE_HELD // 2 + 1)
-    out.write(piece)
-    assert heard == []
-    out.write(piece)  # past TEE_HELD, no line end yet: given as it is, nothing held
-    assert heard == [piece * 2] and out._tee_held == ""
-    out.write("then its end\n")
-    out.finish()
-    assert heard == [piece * 2, "then its end"]
+@pytest.mark.parametrize("text", ["personal update\n", "\n  \r\npersonal update\n   ", "personal update" * 8192],
+                         ids=["line", "whitespace", "long-unfinished-line"])
+def test_update_output_and_failure_details_stay_in_the_job(folder, text):
+    class Updating(Teller):
+        HOOKS = (*Teller.HOOKS, "update_packages")
 
+        def update_packages(self, log):
+            log.write(text)
+            return [{"step": "private task", "ok": False, "detail": "a private failure"}]
 
-def test_a_blank_line_a_job_writes_is_no_record():
-    heard = []
-    out = app_module.job_output(heard.append)
-    out.write("one\n\n  \r\ntwo\n")
-    out.finish()
-    assert heard == ["one", "two"]
-
-
-def test_a_blank_line_a_job_logs_or_a_tail_of_spaces_is_no_record():
-    """The T43 verify3's not blocking 6 (its V3P4; the O17 review's RP4): a job's other two ways gave a blank record,
-    a line logged (`log("")`, `log("   ")`) and a tail of spaces held at its end (`finish`); since 0.43.1 neither does,
-    as `write`'s blank lines do not. The page is shown every line as before: the records alone leave them out."""
-    heard = []
-    out = app_module.job_output(heard.append)
-    out("")
-    out("   ")
-    out("a step's line")
-    out.write("one\n\n  \r\n")
-    out.write("   ")
-    out.finish()
-    assert heard == ["a step's line", "one"], heard
+    lines = []
+    app = PlatformApp(log=lines.append, machines={"teller": Updating()}, assistants={})
+    try:
+        assert _api(app, "POST", "/api/machines/teller/job", {"action": "update"})[0] == 202
+        job = _ended(app)
+        assert job["ok"] is False and job["done"][0]["detail"] == "a private failure"
+        assert _api(app, "GET", "/api/machines/teller/job")[1]["text"] == text
+    finally:
+        app.stop()
+    shared = _shared(app, folder, lines)
+    assert "personal update" not in shared and "private task" not in shared and "a private failure" not in shared
 
 
 # -- the T43 verify3's not blocking 1 and 4 (0.43.1) -------------------------------------------------------------------

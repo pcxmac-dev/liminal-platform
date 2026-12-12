@@ -6,15 +6,13 @@ says what its own code calls on a plugin of each kind (CALLS, ATTRIBUTES: held h
 name (askable), how it is asked (call_words), which plugins there are (known_plugins), its tabs as it keeps them, and
 which hooks a status names for its page to ask (pageAsks). A hook a plugin says only reads is asked as one.
 
-Stand-in plugins, the platform's routes called in this process: nothing is served, started or reached. Where the
-library is older than 1.63.0, internal.py and the frame's plugin_internal are stood in to test the platform's part,
-and the tests of what the library makes of a plugin are skipped."""
+Stand-in plugins, the platform's routes called in this process: nothing is served, started or reached. Stubs for
+the Internal API card leave the library's audience and permission checks in place."""
 from __future__ import annotations
 
 import ast
 import inspect
 import json
-import types
 
 import pytest
 
@@ -185,7 +183,7 @@ def _stand_in(monkeypatch, answer: dict | None = None, raises: Exception | None 
             raise raises
         return answer if answer is not None else {"v": 1, "name": plugin.name}
 
-    monkeypatch.setattr(app_mod, "internal_mod", types.SimpleNamespace(reads_of=reads_of))
+    monkeypatch.setattr(app_mod.internal_mod, "reads_of", reads_of)
     monkeypatch.setattr(App, "plugin_internal", plugin_internal, raising=False)
     return handed
 
@@ -298,21 +296,17 @@ def test_a_library_that_cannot_read_one_plugin_says_so_in_its_status(monkeypatch
     assert m["internal"] is None and m["internalError"].startswith("What Shared shares")
 
 
-def test_without_the_librarys_internal_api_no_status_says_one(monkeypatch):
-    """A liminal-libs before 1.63.0 (no internal.py; or a frame without plugin_internal): no status has `internal`,
-    which the page reads as a platform that cannot say it yet, and the reads are the platform's own."""
+def test_a_missing_card_builder_does_not_change_a_hooks_audience(monkeypatch):
+    """A frame unable to build the Internal API card can still determine who may ask each hook."""
     lines: list[str] = []
     shared, bot = Shared(), Bot()
-    monkeypatch.setattr(app_mod, "internal_mod", None)
+    monkeypatch.delattr(App, "plugin_internal")
     app = _app(lines, shared=shared, bot=bot)
     assert "internal" not in _get(app, "/api/machines/shared")[1] and "internal" not in app.assistant_status(bot)
-    assert PlatformApp.reads_of(shared) == (*READS, "page")
+    assert "refresh" in PlatformApp.reads_of(shared)
     assert _ask(app, "shared", "refresh") == (200, {"answer": {"fresh": True}})
-    assert "platform: shared asked refresh" in lines  # said to only read, but no library to say so: logged as ever
-    monkeypatch.setattr(app_mod, "internal_mod", types.SimpleNamespace(reads_of=lambda *a: ("present",)))
-    monkeypatch.delattr(App, "plugin_internal", raising=False)  # internal.py, but a frame without plugin_internal
-    assert "internal" not in _get(app, "/api/machines/shared")[1]
-    assert not any("could not be read" in x for x in lines)  # a library before it is no trouble: nothing to log
+    assert ("refresh", "read") in _traffic(app, "shared")
+    assert not any("asked refresh" in x or "could not be read" in x for x in lines)
 
 
 def test_a_hook_said_to_only_read_is_asked_as_one(monkeypatch):
@@ -333,9 +327,9 @@ def test_a_hook_said_to_only_read_is_asked_as_one(monkeypatch):
     def cannot(*args):
         raise RuntimeError("no")
 
-    monkeypatch.setattr(app_mod, "internal_mod", types.SimpleNamespace(reads_of=cannot))
+    monkeypatch.setattr(app_mod.internal_mod, "reads_of", cannot)
     assert PlatformApp.reads_of(shared) == (*READS, "page")
-    monkeypatch.setattr(app_mod, "internal_mod", types.SimpleNamespace(reads_of=lambda *a: ["present"]))
+    monkeypatch.setattr(app_mod.internal_mod, "reads_of", lambda *a: ["present"])
     assert PlatformApp.reads_of(shared) == (*READS, "page")  # not a tuple of names: the platform's own
 
 
@@ -344,12 +338,13 @@ def test_a_hook_said_to_only_read_is_asked_as_one(monkeypatch):
 PLUGIN_NAMES = {"m", "p", "a", "machine", "plugin"}  # the names the platform's code gives a plugin object
 INDIRECT = {"instances": "liminal_libs.docker.instances asks each machine plugin", "api_facts": "sources.apis.facts_of",
             "attach": "the frame's attach", "detach": "the frame's detach",
+            "PLUGIN_ONLY_HOOKS": "liminal_libs.internal.plugin_only",
+            "PAGE_ONLY_HOOKS": "liminal_libs.internal.page_only",
             "rpc": "0.34.0's route: the plugin's own ask, by the name its RPC_HOOK gives",
             "signal": "0.35.0's stop: liminal_libs.lifecycle.deliver_all tells each plugin attached here",
             # 0.36.0: a database plugin's, through the library's Databases section (liminal_libs.apps.databases)
             **{n: "liminal_libs.apps.databases: the section's overview and forms" for n in (
-                "test", "new_database", "connect_to", "share", "set_port", "set_credentials", "forget", "ENGINE",
-                "SERVER")},
+                "test", "new_database", "connect_to", "share", "set_port", "set_credentials", "forget", "SERVER")},
             # 0.40.0: a plugin's needs, read and asked through liminal-libs' needs.py (declared, says, own_words)
             "NEEDS": "liminal_libs.needs.declared and says read it", "not_for_here": "liminal_libs.needs.own_words"}
 
@@ -401,7 +396,7 @@ def _taken() -> tuple[dict[str, set[int]], set[str]]:
 def test_calls_and_attributes_are_what_the_platforms_code_does():
     """B3 of the plan's critique: the platform's own Internal API says what its code calls and reads on its plugins, so
     the two are held to its source. Every name the code takes of a plugin is declared; every declared name is one the
-    code takes, but the four it takes through another's code (INDIRECT); and each is declared as what it is: in CALLS
+    code takes, except those it takes through another's code (INDIRECT); and each is declared as what it is: in CALLS
     a name its code calls, in ATTRIBUTES (read, never called) one it only reads or looks up."""
     assert set(CALLS) == set(ATTRIBUTES) == {"machine", "assistant", "database"}  # (0.36.0: the database plugins)
     calls = {n for kind in CALLS for n in CALLS[kind]}
@@ -417,7 +412,13 @@ def test_calls_and_attributes_are_what_the_platforms_code_does():
     # 0.34.0's: the hook a route's requests are handed to and the two words of who may ask a hook (read, never called),
     # and that hook itself, asked through the plugin's own ask by the name RPC_HOOK gives (INDIRECT)
     words = {"RPC_HOOK", "PLUGIN_ONLY_HOOKS", "PAGE_ONLY_HOOKS"}
-    assert words <= set(taken) and words <= set(ATTRIBUTES["machine"]) and not words & called
+    assert words <= set(taken) | set(INDIRECT) and words <= set(ATTRIBUTES["machine"]) and not words & called
+
+    class Gated(Shared):
+        PLUGIN_ONLY_HOOKS = ("serve_others",)
+        PAGE_ONLY_HOOKS = ("poke",)
+
+    assert app_mod.gated(Gated()) == (("serve_others",), ("poke",))
     assert "rpc" in CALLS["machine"] and "rpc" not in taken and "/rpc" in CALLS["machine"]["rpc"]
     missing = {n: sorted(lines) for n, lines in taken.items() if n not in declared}
     assert not missing, f"read or called on a plugin, not in CALLS or ATTRIBUTES: {missing}"

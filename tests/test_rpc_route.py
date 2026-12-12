@@ -592,7 +592,7 @@ def test_a_request_held_by_its_plugin_does_not_hold_the_stop_and_the_plugin_ends
 
 
 # -- the library's own protocol plugin through the platform's routes ------------------------------------------------
-def test_the_librarys_protocol_plugin_answers_through_the_platforms_routes(tmp_path):
+def test_the_librarys_protocol_plugin_answers_through_the_platforms_routes(tmp_path, person, monkeypatch):
     """liminal-libs 1.66.0's ProtocolPlugin, a stand-in subclass of it, attached to the platform: its decisions asked
     from the page (a token shown once, asked twice), an agent's request on the route found by its token and handed
     over without it, a harness's ask for its own agent and launch token through the platform, and each gate held:
@@ -646,7 +646,7 @@ def test_the_librarys_protocol_plugin_answers_through_the_platforms_routes(tmp_p
         asks = PlatformApp.asks(gateway)
         assert not {"rpc", "ensure_client", "launch_token", "end_launch"} & set(asks)
         assert {"add_client", "token_once", "decide", "waiting_call", "client_offer"} <= set(asks)
-        # the page decides (no login here: nothing to prove), the token shown once after its second confirmation
+        # The stand-in admin decides. The token is shown once after the second confirmation.
         added = _api(app, "POST", "/api/machines/gateway/ask", {"hook": "add_client", "args": ["alice", "Alice"]})
         assert added[0] == 200
         status, refused = _api(app, "POST", "/api/machines/gateway/ask", {"hook": "token_once", "args": ["alice", 30]})
@@ -661,6 +661,10 @@ def test_the_librarys_protocol_plugin_answers_through_the_platforms_routes(tmp_p
         assert (status, data["agent"], data["headers"], data["body"]) == (200, "alice", {"mcp-method": "tools/list"},
                                                                           CALL)
         assert headers == {"Mcp-Session-Id": "s1"}
+        # Even a valid bearer token cannot replace Login's admin proof for this flagged RPC.
+        with monkeypatch.context() as non_admin:
+            non_admin.setattr(app.login_object(), "is_admin", lambda session: False)
+            assert _rpc(app, "POST", Handler(sent), CALL, path="/api/machines/gateway/rpc")[0] == 403
         status, data, headers = _rpc(app, "POST", Handler(), CALL, path="/api/machines/gateway/rpc")
         assert status == 401 and headers == {"WWW-Authenticate": "Bearer"} and "no bearer token" in data["error"]
         # a harness's agent and its launch token, asked through the platform: its own, named by the platform
@@ -677,10 +681,10 @@ def test_the_librarys_protocol_plugin_answers_through_the_platforms_routes(tmp_p
         assert refused_to_plugin.value.status == 403 and "asked only from its page" in refused_to_plugin.value.words
         assert [c["name"] for c in gateway.clients()] == ["alice", "coder"]  # eve was never added
         # and over HTTP, a decision is asked only with the login's word that you are there
-        app.present = lambda handler: False
+        monkeypatch.setattr(person, "shown", False)
         status, said = _api(app, "POST", "/api/machines/gateway/ask", {"hook": "revoke", "args": ["alice"]})
         assert status == 401 and "does not show that you are there" in said["words"]
-        app.present = lambda handler: True
+        monkeypatch.setattr(person, "shown", True)
         assert _api(app, "POST", "/api/machines/gateway/ask", {"hook": "revoke", "args": ["alice"]})[0] == 200
         assert _rpc(app, "POST", Handler(sent), CALL, path="/api/machines/gateway/rpc")[0] == 401  # its token ended
         assert token not in "\n".join(lines) and launch["token"] not in "\n".join(lines)  # no token in the log

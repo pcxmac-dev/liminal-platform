@@ -153,7 +153,7 @@ def _answer(app, method: str, path: str, body=None):
 
 def _ended(app, name: str) -> None:
     """The job just started for `name`, waited for."""
-    job = app._setups[name]
+    job = app._work(REQUEST).job(name)
     job.thread.join(10)
     assert not job.thread.is_alive(), "the job never ended"
 
@@ -166,7 +166,7 @@ def test_each_is_refused_when_the_login_says_you_are_not_there_and_nothing_is_do
     app.cancel_job = lambda *args: asked.append(("cancel_job", args))
     app.instances_asked = lambda body: asked.append(("instances_asked", body))
     try:
-        app.present = lambda handler: True  # a terminal opened while you were there: one to read, type into and close
+        # A terminal opened by the stand-in admin while signed in, for the tests of read, input and close below.
         assert _answer(app, "POST", "/api/machines/distro/terminal", {})[0] == 200 and len(shells) == 1
         shell, reads = shells[0], shells[0].reads
         lines.clear()
@@ -177,7 +177,7 @@ def test_each_is_refused_when_the_login_says_you_are_not_there_and_nothing_is_do
         assert kept == {"DISTRO_DDNS_HOSTS": "home.example.com"} and distro.changed == 0  # kept as it was, the plugin not told
         assert app.enabled("distro") and "distro" not in app.hidden()  # switched neither off nor out of the dock
         assert app.internet_rule() == "system"  # 0.40.0: the internet switch not set
-        assert distro.setups == [] and distro.updates == 0 and "distro" not in app._setups  # no job begun
+        assert distro.setups == [] and distro.updates == 0 and not app._workers  # no job begun
         assert distro.terminals == 1 and len(shells) == 1  # the plugin asked for no terminal, none made
         assert (shell.typed, shell.reads, shell.closed) == ("", reads, False)  # yours neither typed into, read nor closed
         assert asked == [] and lines == []  # no job asked to stop, no form passed on, nothing logged
@@ -198,7 +198,7 @@ def test_each_is_answered_as_before_when_the_login_shows_you_there(there):
     asked: list = []
     app.instances_asked = lambda body: asked.append(body["action"]) or {"ok": True}
     if there is not None:  # else the tests' platform as it is: its stand-in login is asked, and shows a person
-        app.present = lambda handler: there
+        app.present = lambda handler, *args, **kwargs: there
     try:
         hosts = {"values": {"DISTRO_DDNS_HOSTS": "new.example.com"}}
         assert _answer(app, "POST", "/api/plugins/distro/settings", hosts)[0] == 200

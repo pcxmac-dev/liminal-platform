@@ -16,7 +16,7 @@ from conftest import api_answer as _api
 from conftest import page_script as _script
 from conftest import script_part as _part
 
-from liminal_platform.app import PlatformApp
+from liminal_platform.app import HookRefused, PlatformApp
 
 pytestmark = pytest.mark.usefixtures("no_outside")
 
@@ -82,19 +82,23 @@ def test_a_plan_is_approved_from_the_page_and_never_by_a_plugin(tmp_path):
     app, host, firewall, jenkins = _world(tmp_path)
     assert _page(app, "standin-host", "grant_service", "jenkins", "wsl-ubuntu")[0] == 200
     assert _page(app, "standin-firewall", "grant_network", "standin-host")[0] == 200
-    plan = jenkins.call("service_plan", "install", "jenkins/ci", SPEC, "wsl-ubuntu", {})
+    with app.authorize_hook(None, host, "service_plan"):
+        plan = jenkins.call("service_plan", "install", "jenkins/ci", SPEC, "wsl-ubuntu", {})
     assert [a["plugin"] for a in plan["approve"]] == ["standin-host", "standin-firewall"]
     status, words = _page(app, "standin-host", "plan_words", plan["plan"])
     assert status == 200 and words["answer"]["approve_args"][0] == "accept_lan"
-    with pytest.raises(Exception) as e:  # a plugin's ask of a page-only hook: refused by the platform (403)
+    # Even in a verified admin request, a plugin cannot approve its own plan.
+    with app.authorize_hook(None, host, "approve_plan"), pytest.raises(HookRefused) as e:
         jenkins.call("approve_plan", plan["plan"])
-    assert getattr(e.value, "status", None) == 403
+    assert e.value.status == 403
     assert _page(app, "standin-host", "approve_plan", plan["plan"])[0] == 200
     for a in plan["approve"][1:]:
         assert _page(app, a["plugin"], "approve_plan", a["plan"])[0] == 200
-    work = jenkins.call("apply_plan", plan["plan"])["work"]
+    with app.authorize_hook(None, host, "apply_plan"):
+        work = jenkins.call("apply_plan", plan["plan"])["work"]
     host._svc.works.get(work).thread.join(10)
-    assert jenkins.call("service_work", work, 0)["ok"] is True
+    with app.authorize_hook(None, host, "service_work"):
+        assert jenkins.call("service_work", work, 0)["ok"] is True
 
 
 def test_plugin_state_says_the_platforms_last_word_asking_nothing(tmp_path):

@@ -1,51 +1,50 @@
 from __future__ import annotations
 
+import json
 import os
 import platform as py_platform
 import socket
 import subprocess
 import time
+from threading import Lock
+from types import SimpleNamespace
 
 import pytest
 
 from liminal_libs import docker as docker_mod
-from liminal_libs.apps import App, Refused
+from liminal_libs.apps import Refused
+from liminal_libs.apps.scope import Scope
+from liminal_libs.apps.standins import PersonLogin as ShownLogin
 from liminal_libs.docker import Instance
 from liminal_libs.machines import MachinePlugin
-from liminal_libs.machines.terminal import Output
 
 import liminal_platform.app as app_module
 from liminal_platform.app import PlatformApp
 
-try:  # liminal-libs 1.111.0: the stand-in login every app's suite gives its app
-    from liminal_libs.apps.standins import PersonLogin
-except ImportError:  # a library before it: the same stand-in, here
-    class PersonLogin(App):
-        """The login a platform holds, standing in for liminal-login's: made as the frame makes it (log=,
-        superclass=), it opens no store and no port. Whether a person is shown is its class's word: `shown` True
-        (everyone who asks, a test's request of None too), False (no one), "cookie" (a request carrying COOKIE)."""
+pytest_plugins = ["offline"]
 
-        NAME, TITLE, ICON = "login", "Login (a stand-in)", "lambda"
-        COOKIE = "liminal_login_standin=person"
-        shown: object = True
 
-        def __init__(self, log=print, superclass=None):
-            super().__init__(log)
-            self.superclass = superclass
-            self.asked: list = []
+class PersonLogin(ShownLogin):
+    """One local admin for existing desktop tests, revocable like the held Login."""
 
-        def session(self, handler):
-            self.asked.append(handler)
-            if type(self).shown == "cookie":
-                headers = getattr(handler, "headers", None)
-                return "a stand-in session" if self.COOKIE in ((headers.get("Cookie") if headers is not None else "")
-                                                               or "") else None
-            return "a stand-in session" if type(self).shown is True else None
+    session_seconds = 3600
 
-        def api(self, handler, method, path, query, body):
-            if method == "GET" and path == "/api/status":
-                return 200, {"signedIn": self.session(handler) is not None}
-            return super().api(handler, method, path, query, body)
+    def user_id(self, session):
+        return json.dumps([self.scope.url, "platform", "local", session.user.name], separators=(",", ":"))
+
+    def __init__(self, log=print, superclass=None):
+        super().__init__(log, superclass)
+        self.scope = Scope.find()
+        self._lock = Lock()
+        self.on_session_end = None
+        self._sessions = {"test": SimpleNamespace(token="test", last=time.monotonic(), user=SimpleNamespace(name="tester"))}
+
+    def session(self, handler):
+        if super().session(handler) is not None:
+            return self._sessions.get("test")
+
+    def is_admin(self, session):
+        return session is not None and session is self._sessions.get("test")
 
 
 class Reached(BaseException):
@@ -69,8 +68,7 @@ def no_outside(monkeypatch):
     """No process started, no socket opened, bound or listened on, no name resolved for real (liminal-libs' shared
     guard, for the platform's own tests): a reach raises Reached, a BaseException that no `except Exception` of the code
     under test swallows, and is noted, so it fails the test at its end even if something caught that. A file whose tests
-    must reach nothing asks for it for all of them: `pytestmark = pytest.mark.usefixtures("no_outside")`; one that
-    serves the page (`served` below: a listener on 127.0.0.1) cannot. It bites where the code looks the names up when it
+    must reach nothing uses this fixture, including served tests over the in-memory HTTP transport. It bites where the code looks the names up when it
     runs (`subprocess.Popen`, `socket.create_connection`), not where a module bound one when it was imported."""
     reached: list[str] = []
 
@@ -346,28 +344,6 @@ def api_answer(app, method: str, path: str, body=None, query=None):
     except Refused as e:
         return e.status, {"error": e.reason}
     return status, data
-
-
-class Cancellable(Output):
-    """A job's output that takes a cancel as liminal-libs 1.62.0's does (`cancel()` sets the flag the work looks at,
-    `cancelled`), for a run on an older library, whose own takes none."""
-
-    asked = False
-
-    def cancel(self):
-        self.asked = True
-
-    @property
-    def cancelled(self):
-        return self.asked
-
-
-@pytest.fixture
-def an_output_that_takes_a_cancel(monkeypatch):
-    """The library's own Output from 1.62.0 on; before it, Cancellable in its place, so what the platform does with a
-    job's cancel is tested on every library it runs on."""
-    if not callable(getattr(Output, "cancel", None)):
-        monkeypatch.setattr(app_module, "Output", Cancellable)
 
 
 class Served(MachinePlugin):

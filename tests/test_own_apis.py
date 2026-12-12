@@ -155,7 +155,7 @@ class Handed(MachinePlugin):
         return {"said": f"{what} is pulled", "ok": True}
 
 
-def test_its_internal_api_says_what_a_jobs_hook_is_handed(an_output_that_takes_a_cancel):
+def test_its_internal_api_says_what_a_jobs_hook_is_handed():
     """Its own notes (INTERNAL_NOTES, which liminal-libs 1.63.0's internal.app_internal reads whole: each line at most
     NOTE_CHARS characters, MAX_WORDS lines at the most) say what a hook asked as a job is handed beside its arguments,
     which neither CALLS nor its routes say; and a job asked through the platform's own routes does what they say (on a
@@ -175,7 +175,7 @@ def test_its_internal_api_says_what_a_jobs_hook_is_handed(an_output_that_takes_a
     try:
         status, job = _api(app, "POST", "/api/machines/handed/job", {"action": "hook", "hook": "pull", "args": ["it"]})
         assert status == 202 and job["hook"] is True and job["cancels"] is True and handed.began.wait(5)
-        running = app._setups["handed"]
+        running = app._work(None).job("handed")
         assert handed.handed["what"] == "it" and handed.handed["log"] is running.output  # log=, the job's output
         panel = _api(app, "GET", "/api/machines/handed/job", query={"since": "0"})[1]
         assert panel["text"].startswith("pulling it\n")  # what it gave log, in the job's panel as it comes

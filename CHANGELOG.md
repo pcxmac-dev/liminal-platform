@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.44.0 (2026-12-12)
+
+- Apply D61 before serving, loading plugins or starting the database node. Hosted
+  servers skip host credentials, root and engine plugins, host databases, installs
+  and terminals. Plugin settings use the requesting user's vault.
+- Check hook permissions on page requests, RPC, CLI commands and direct reads.
+  Lists omit restricted entries. Setup, updates and every terminal operation
+  require a verified desktop admin.
+- Keep jobs and terminals under the authenticated Login identity. Sign-out revokes
+  that user's work and clears its output. Job lines and answers stay out of shared
+  records. Personal work requires a Login with the session-end callback.
+- Require liminal-libs 1.121.0 or later.
+
 ## 0.43.1 (2026-12-07)
 
 The T43 verify3's follow-ups and the T37d verify3's item 8 (O17; Desktop/planning/logs/2026-12-05/t43/verify3.md

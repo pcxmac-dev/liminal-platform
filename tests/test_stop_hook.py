@@ -18,6 +18,7 @@ import pytest
 
 from liminal_libs.apps import App, Refused
 from liminal_libs.machines import MachinePlugin
+from liminal_libs.machines.terminal import Output
 
 from conftest import Box, Other, Served
 from conftest import api_answer as _api
@@ -25,7 +26,7 @@ from conftest import api_answer as _api
 import liminal_platform.app as app_module
 from liminal_platform.app import STOPPING, PlatformApp
 
-pytestmark = pytest.mark.usefixtures("no_outside", "an_output_that_takes_a_cancel")
+pytestmark = pytest.mark.usefixtures("no_outside")
 
 
 class Faulty(Served):
@@ -196,15 +197,18 @@ def test_a_job_that_takes_a_cancel_is_asked_to_stop_and_waited_for_before_the_pl
     try:
         job = {"action": "hook", "hook": "pull", "args": ["a model"]}
         assert _api(app, "POST", "/api/machines/puller/job", job)[0] == 202 and puller.inside.wait(5)
+        work = app._work(None)
+        running = work.job("puller")
         app.stop()
         assert events == ["a model: stopped as asked", "told"]  # ended (and what it ran with it) before it is told
         assert lines[:2] == ["platform: puller asked pull as a job (1 argument)",
                              "platform: puller's pull asked to stop: the platform stops"]
         # 0.42.5 (performance review): the job's end and its time, once it ended
         assert len(lines) == 3 and re.fullmatch(r"platform: puller's pull ended \(cancelled\): \d+\.\d ms", lines[2])
-        # its own record, read as the platform holds it: once it stops no one is shown to be at its page, so the
-        # route that reads a job (0.42.2: the page's alone) answers that it stops
-        done = app._setups["puller"].describe()
+        # The server waited for the thread, and its work view has been revoked.
+        with pytest.raises(PermissionError):
+            work.job("puller")
+        done = running.describe()
         assert (done["running"], done["cancelling"], done["cancelled"], done["ok"]) == (False, True, True, False)
         assert _api(app, "GET", "/api/machines/puller/job") == (503, {"error": STOPPING})
         assert "pull asked to stop" in [r["what"] for r in app.traffic.recent() if r["to"] == "puller"]
@@ -223,11 +227,12 @@ def test_a_job_that_runs_to_its_end_is_neither_asked_nor_waited_for(monkeypatch)
     try:
         job = {"action": "hook", "hook": "build", "args": []}
         assert _api(app, "POST", "/api/machines/puller/job", job)[0] == 202 and puller.inside.wait(5)
+        running = app._work(None).job("puller")
         stopper = threading.Thread(target=app.stop)
         stopper.start()
         stopper.join(30)
         assert not stopper.is_alive() and events == ["told"]  # told at once; the build runs on, as every job did
-        assert app._setups["puller"].describe()["running"] is True  # (its own record: see above)
+        assert running.running
         assert not any("asked to stop" in x for x in lines)
     finally:
         puller.go.set()
@@ -313,9 +318,7 @@ class Term:
     def __init__(self, argv, title, events: list):
         self.argv, self.title, self.alive, self.seen, self.events = list(argv), title, True, float("inf"), events
 
-        class Printed:
-            end = 0
-        self.output = Printed()
+        self.output = Output()
 
     def read(self, since=0, wait=0):
         return {"text": "", "from": 0, "offset": 0, "alive": self.alive}
@@ -388,7 +391,7 @@ def _stopping_while(app, shell, ask):
     return asker, stopper, answers
 
 
-def test_a_terminal_opened_as_the_platform_stops_is_waited_for_closed_and_refused(monkeypatch):
+def test_a_terminal_requested_as_the_platform_stops_is_waited_for_and_never_started(monkeypatch):
     monkeypatch.setattr(app_module, "STOP_WAIT_S", 30.0)  # held only by what is under way: the test lets it go
     events = []
     app, shell, made = _shell_app(events)
@@ -401,9 +404,9 @@ def test_a_terminal_opened_as_the_platform_stops_is_waited_for_closed_and_refuse
         stopper.join(10)
         asker.join(10)
         assert not stopper.is_alive() and not asker.is_alive()
-        # made after the stop had closed the terminals: closed at once, before the plugin is told, and refused
-        assert answers == [(503, {"error": STOPPING})] and events == ["terminal closed", "told"]
-        assert len(made) == 1 and not made[0].alive and app.terminal_of("shell") is None
+        # The plugin returned its command after shutdown began. No terminal can be admitted now.
+        assert answers == [(503, {"error": STOPPING})] and events == ["told"]
+        assert made == []
     finally:
         shell.go.set()
         for t in (asker, stopper):
@@ -421,7 +424,8 @@ def test_once_it_stops_no_terminal_is_opened_and_no_command_run_until_it_starts_
     assert not shell.inside.is_set() and made == [] and events == ["told"] and lines == []
     monkeypatch.setattr(App, "start", _a_new_life)  # nothing is served
     assert app.start(0) == "its page"
-    assert _api(app, "POST", "/api/machines/shell/terminal")[0] == 200 and app.terminal_of("shell") is made[0]
+    assert _api(app, "POST", "/api/machines/shell/terminal")[0] == 200
+    assert len(made) == 1 and _api(app, "GET", "/api/machines/shell/terminal")[1]["alive"]
     app.stop()
     assert events == ["told", "terminal closed", "told"]
 
@@ -455,10 +459,12 @@ def test_a_terminal_no_page_reads_is_closed_by_the_sweep_with_no_terminal_reques
     term.seen = 1000.0  # read last at 1000
     now[0] = 1000.0 + app_module.TERMINAL_IDLE_S - 1  # not idle long enough yet
     app._sweep(Ticks(1))
-    assert term.alive and app.terminal_of("shell") is term
+    assert term.alive and app._work(None).read("shell")["alive"]
     now[0] = 1000.0 + app_module.TERMINAL_IDLE_S + 1  # no page has read it since: the next sweep closes it
     app._sweep(Ticks(1))
-    assert not term.alive and app.terminal_of("shell") is None and events == ["terminal closed"]
+    assert not term.alive and events == ["terminal closed"]
+    assert _api(app, "GET", "/api/machines/shell/terminal")[0] == 404
+    app.stop()
 
 
 def test_the_sweep_runs_while_it_is_served_and_ends_with_the_stop(monkeypatch):

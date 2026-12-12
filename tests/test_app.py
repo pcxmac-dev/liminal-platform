@@ -605,7 +605,8 @@ def test_a_login_terminal_into_the_environment():
         assert _call(port, "POST", "/api/machines/distro/terminal/input", {"data": 5})[0] == 400
         assert _call(port, "POST", "/api/machines/distro/terminal/close", {})[1] == {"closed": True} and made[0].closed
         assert _call(port, "GET", "/api/machines/distro/terminal")[0] == 404
-        assert _call(port, "POST", "/api/machines/distro/terminal/input", {"data": "x"})[0] == 409
+        assert _call(port, "POST", "/api/machines/distro/terminal/input", {"data": "x"})[0] == 404
+        assert made[0].typed == "ls\r"
     finally:
         app.stop()
 
@@ -1283,8 +1284,9 @@ def test_a_job_refused_before_its_first_line_offers_what_accepts_it_as_an_asks_r
         status, refused = job([False])
         assert status == 400 and refused == {"error": "Refusal: the terms come first: accept them",
                                              "words": "the terms come first: accept them", "accept": "accept_terms"}
-        assert follow() == {"machine": "licensed", "running": False, "lines": [], "done": None, "text": "", "from": 0,
-                            "offset": 0}  # no job left: the page offers the licence, not a panel
+        with pytest.raises(Refused) as absent:
+            follow()
+        assert absent.value.status == 404  # no job left until the licence is accepted
         status, running = job([True])  # accepted, in so many words: a job
         assert status == 202 and running["hook"] is True and running["running"] is True
         assert job([False])[0] == 409  # one at a time, as before

@@ -126,7 +126,7 @@ def test_who_asks_the_whole_status_and_what_is_noted_of_a_terminals_keys():
     keys = rows[("POST", MACHINE + "/terminal/input")][2]
     assert "noted" in keys and "keys typed" in keys and "the keys themselves never noted or logged" in keys
     assert "never noted, never logged" not in keys  # (the request is noted)
-    assert '"stream", "keys typed")' in inspect.getsource(PlatformApp.api)  # what the platform notes of it
+    assert '"stream", "keys typed")' in inspect.getsource(PlatformApp._terminal_request)
 
 
 def test_the_app_gives_them_as_its_own_routes():

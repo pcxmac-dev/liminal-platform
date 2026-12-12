@@ -131,7 +131,7 @@ def _closed(app, distro, plugin, kept, shells, tail: str) -> list:
     for method, path, body, what in GATED:
         assert _answer(app, method, path, body) == (
             401, {"error": f"{what} only from the platform's page, and {tail}"}), (method, path, body)
-    assert plugin.asked == [] and "kept" not in app._setups and "distro" not in app._setups  # no hook, no job
+    assert plugin.asked == [] and not app._workers  # no hook, no job
     assert kept == {"DISTRO_DDNS_HOSTS": "home.example.com"} and distro.changed == 0  # no setting kept
     assert app.enabled("distro") and "distro" not in app.hidden() and app.internet_rule() == "system"
     assert distro.setups == [] and distro.updates == 0 and distro.terminals == 0 and shells == []  # no shell
@@ -162,12 +162,11 @@ def test_a_platform_whose_login_could_not_be_made_answers_nothing_that_is_a_pers
         app.stop()
 
 
-def test_on_a_library_that_answers_none_for_it_the_platform_closes_all_the_same(monkeypatch):
-    """liminal-libs 1.107.0 to 1.110.0: App.present answers None for a login that could not be made, and has no words
-    for it. The platform reads that None as no one shown, and says so in its own."""
+def test_an_indeterminate_proof_for_a_missing_login_still_closes_page_routes(monkeypatch):
+    """The platform refuses an indeterminate proof even when the frame cannot explain why."""
     theirs = App.present
-    monkeypatch.setattr(App, "present", lambda self, handler: None if self.login_object() is None
-                        else theirs(self, handler))
+    monkeypatch.setattr(App, "present", lambda self, handler, *args, **kwargs: None if self.login_object() is None
+                        else theirs(self, handler, *args, **kwargs))
     monkeypatch.delattr(App, "login_problem", raising=False)
     app, distro, plugin, kept, shells, lines = _platform()
     try:
@@ -200,11 +199,10 @@ def test_a_platform_whose_login_is_turned_off_answers_nothing_that_is_a_persons_
 
 
 @pytest.mark.parametrize("word", ["none", "OFF"])
-def test_on_a_library_that_answers_none_for_a_login_turned_off_the_platform_says_it_in_its_own(monkeypatch, word):
-    """liminal-libs 1.107.0 to 1.110.0 answer None for a login turned off, and have no words for it: the platform
-    reads that None as no one shown too, and says which variable turned it off and how it is turned on."""
+def test_an_indeterminate_proof_for_a_login_turned_off_still_closes_page_routes(monkeypatch, word):
+    """A disabled Login cannot show a person, even when the frame cannot explain why."""
     monkeypatch.setenv(VARIABLE, word)
-    monkeypatch.setattr(App, "present", lambda self, handler: None)
+    monkeypatch.setattr(App, "present", lambda self, handler, *args, **kwargs: None)
     monkeypatch.delattr(App, "login_problem", raising=False)
     app, distro, plugin, kept, shells, lines = _platform()
     said = LOGIN_OFF.format(variable=VARIABLE, word=word)

@@ -208,7 +208,9 @@ def test_the_route_the_button_asks_is_one_the_platform_answers():
     try:
         with pytest.raises(Refused) as refused:
             app.api(None, "POST", "/api/machines/box/job/cancel", {}, {})
-        assert refused.value.status == 409  # no job runs: refused as such, not as an unknown route (404)
-        assert app.api(None, "GET", "/api/machines/box/job", {"since": "0"}, None)[1]["running"] is False
+        assert refused.value.status == 404 and refused.value.reason == "no job for box"
+        with pytest.raises(Refused) as missing:
+            app.api(None, "GET", "/api/machines/box/job", {"since": "0"}, None)
+        assert missing.value.status == 404 and missing.value.reason == refused.value.reason
     finally:
         app.stop()

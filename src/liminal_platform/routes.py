@@ -19,6 +19,7 @@ MACHINE = "/api/machines/{name}"  # one machine plugin's routes start here
 AT_THE_PAGE = "; refused (401) unless the login shows you at the page"
 # 0.42.2: what is said of a read that reaches a plugin for the page's draw (PlatformApp._drawing): answered whoever
 # asks, the plugin told who did, so it can keep what is a person's for its own page
+DESKTOP_ADMIN = ", for the signed-in desktop admin only" + AT_THE_PAGE
 AS_THE_PAGE = "; asked as the page when the login shows you there, as no one otherwise"
 
 ROUTES = (
@@ -42,7 +43,7 @@ ROUTES = (
                                          "connect, share, port, credentials or forget; a change only once confirmed "
                                          "(confirm: true), a refusal with what accepts it (a server off this machine: "
                                          "asked twice); a password never logged or echoed; a change (all but test)"
-                                         " refused (401) unless the login shows you at the page", "change", "page"),
+                                         " requires desktop admin proof and is refused (401) unless the login shows you at the page", "change", "page"),
     ("POST", "/api/needs/internet", "the internet switch {rule: system | there} (0.40.0): how every plugin's internet "
                                     "need is judged, as this system judges it or taken as there; held in memory, kept "
                                     "in the signed-in person's own store when their login keeps settings (kept: true)"
@@ -56,8 +57,7 @@ ROUTES = (
     ("POST", "/api/plugins/{name}/hidden", "a plugin's icon hidden from the dock, or shown there again {on}"
      + AT_THE_PAGE, "change", "page"),
     ("GET", MACHINE, "one machine plugin's status: what its page draws (its tabs, its hooks, its External and "
-                     "Internal API; of its job, that it runs or how it ended, and its lines and answer for the page "
-                     "alone)" + AS_THE_PAGE, "read", "page"),
+                     "Internal API), with job and terminal state only for the owner" + AS_THE_PAGE, "read", "page"),
     ("GET", MACHINE + "/setup", "its setup or job under way, or its last one, with its lines" + AT_THE_PAGE,
      "stream", "page"),
     ("GET", MACHINE + "/job", "its job's text after an offset (?since=), held until more comes (?wait=, 5 s at the "
@@ -69,16 +69,16 @@ ROUTES = (
     ("POST", MACHINE + "/job", "a job started {action: install | update | hook, hook, args}: its setup, its "
                                "packages' update, or one of its JOB_HOOKS with its arguments (a hook refused as /ask "
                                "refuses it; the page its asker, in the job's own thread too); an install or an update"
-                               " refused (401) unless the login shows you at the page", "change", "page"),
+                               " requires desktop admin proof and is refused (401) unless the login shows you at the page", "change", "page"),
     ("POST", MACHINE + "/terminal", "its login terminal opened, or the one open given back from its last lines"
-     + AT_THE_PAGE, "stream", "page"),
-    ("GET", MACHINE + "/terminal", "its terminal's output after an offset (?since=, ?wait=)" + AT_THE_PAGE,
+     + DESKTOP_ADMIN, "stream", "page"),
+    ("GET", MACHINE + "/terminal", "its terminal's output after an offset (?since=, ?wait=)" + DESKTOP_ADMIN,
      "stream", "page"),
     ("POST", MACHINE + "/terminal/input", "keys typed into its terminal {data}: the request noted in who talks to "
                                           "whom, and as keys typed, the keys themselves never noted or logged"
-     + AT_THE_PAGE, "stream", "page"),
-    ("POST", MACHINE + "/terminal/close", "its terminal closed" + AT_THE_PAGE, "stream", "page"),
-    ("POST", MACHINE + "/setup", "its setup started {steps}: only those steps, or all of them" + AT_THE_PAGE,
+     + DESKTOP_ADMIN, "stream", "page"),
+    ("POST", MACHINE + "/terminal/close", "its terminal closed" + DESKTOP_ADMIN, "stream", "page"),
+    ("POST", MACHINE + "/setup", "its setup started {steps}: only those steps, or all of them" + DESKTOP_ADMIN,
      "change", "page"),
     ("POST", MACHINE + "/ask", "one of its hooks asked by name {hook, args}: the arguments by position, its answer "
                                "as JSON, its refusal in its own words; one only other plugins ask refused (403), one "

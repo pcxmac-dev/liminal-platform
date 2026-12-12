@@ -110,9 +110,13 @@ liminal-platform                          # the page at http://127.0.0.1:8775/
 liminal-platform serve --no-browser --until-quiet
 liminal-platform status
 liminal-platform machine wsl-ubuntu status
-liminal-platform machine wsl-ubuntu setup            # everything; or: setup docker engine user
-liminal-platform machine wsl-ubuntu run -- docker ps
 ```
+
+Serving defaults to hosted restrictions. Set `LIMINAL_DEPLOYMENT=desktop` to request
+desktop mode on a verified local seat. Setup, updates, the platform terminal and
+privileged plugin actions require Login admin proof. A shell alone supplies none,
+so the CLI refuses direct `setup`, `run` and restricted reads without that proof.
+Use the signed-in desktop page for setup and terminal work.
 
 ## The API
 

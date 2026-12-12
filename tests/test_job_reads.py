@@ -4,16 +4,16 @@ machine: the lines of a job a person began at the page (an image's pull, a plan 
 (GET /api/machines/{name}) carried the job's last 200 lines and its answer too.
 
 Both routes ask the login now, before anything is read, and refuse (401) unless it shows a person at the page. The
-status says of a job that it runs or how it ended to everyone, and its lines and answer to its page alone (the read's
-asker: test_page_draws.py). The page follows its job by GET .../job with its session's cookie, so its follow goes on
-as it did: here a person (the stand-in login's cookie) begins a job and follows it to its end as the page does, part
-by part, while a program is refused each read and the job runs on.
+status shows a job only to its owner, even after it ends. The page follows its job by GET .../job with its
+session's cookie. Here a person (the stand-in login's cookie) begins a job and follows it to its end as the page
+does, part by part, while a program is refused each read and the job runs on.
 
 A stand-in plugin whose job is held by events (a race is tested by its order, nothing sleeps); the app asked
 directly, as its server asks it: nothing is served, no port is opened, no process is started."""
 from __future__ import annotations
 
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +24,7 @@ from liminal_libs.machines import MachinePlugin
 from conftest import page_script as _script
 from conftest import script_part as _part
 
-from liminal_platform.app import NOT_SHOWN, PlatformApp, Setup
+from liminal_platform.app import NOT_SHOWN, PlatformApp
 from liminal_platform.routes import AT_THE_PAGE, MACHINE, ROUTES
 
 pytestmark = pytest.mark.usefixtures("no_outside")
@@ -103,7 +103,7 @@ def test_a_jobs_lines_and_answer_are_read_by_a_person_at_the_page_and_refused_to
         status, got = _ask(app, at_the_page, "GET", "/api/machines/puller/setup")
         assert status == 200 and got["lines"] == ["pulling img: its token is t-123"]
         puller.go.set()
-        app._setups["puller"].thread.join(10)
+        app._work(at_the_page).job("puller").thread.join(10)
         # ended: its answer is its page's too, and a program is refused it as it was its lines
         assert _ask(app, PROGRAM, "GET", "/api/machines/puller/job", query={"since": "0"}) == (401, {"error": REFUSED})
         status, got = _ask(app, at_the_page, "GET", "/api/machines/puller/job", query={"since": "0"})
@@ -133,7 +133,7 @@ def test_the_page_follows_its_job_to_its_end_part_by_part_while_a_program_is_ref
                 break
             assert reads < 50, "the job never ended"
             puller.go.set()  # the test lets it go on only once the page has read its first part
-            app._setups["puller"].thread.join(10)
+            app._work(at_the_page).job("puller").thread.join(10)
         assert drawn.startswith("pulling img: its token is t-123\npulled\n") and reads == 2
         assert got["answer"]["said"] == "img pulled into the vault's folder"
     finally:
@@ -149,10 +149,11 @@ def test_a_refused_read_is_not_held_and_the_job_runs_on(at_the_page):
     try:
         _begun(app, at_the_page, puller)
         waited: list = []
-        app._setups["puller"].output.wait = lambda since, seconds: waited.append((since, seconds))
+        job = app._work(at_the_page).job("puller")
+        job.output.wait = lambda since, seconds: waited.append((since, seconds))
         query = {"since": "999", "wait": "5"}
         assert _ask(app, PROGRAM, "GET", "/api/machines/puller/job", query=query) == (401, {"error": REFUSED})
-        assert waited == [] and app._setups["puller"].running
+        assert waited == [] and job.running
         assert _ask(app, at_the_page, "GET", "/api/machines/puller/job", query=query)[0] == 200 and len(waited) == 1
     finally:
         puller.go.set()
@@ -160,26 +161,58 @@ def test_a_refused_read_is_not_held_and_the_job_runs_on(at_the_page):
 
 
 @proves
-def test_a_status_says_of_a_job_that_it_runs_to_everyone_and_its_lines_to_its_page_alone(at_the_page):
+def test_sign_out_during_a_held_poll_revokes_the_read_even_after_sign_in(at_the_page, monkeypatch):
+    app, puller, _ = _app()
+    try:
+        _begun(app, at_the_page, puller)
+        login = app.login_object()
+        old = login.session(at_the_page)
+        job = app._work(at_the_page).job("puller")
+        path = "/api/machines/puller/job"
+
+        def sign_out_and_back_in(since, seconds):
+            # This runs at the wait boundary with neither the registry nor Login locked.
+            with login._lock:
+                assert login._sessions.pop(old.token) is old
+            login.on_session_end(login.user_id(old))
+            fresh = SimpleNamespace(token="again", user=old.user, last=time.monotonic())
+            with login._lock:
+                login._sessions[fresh.token] = fresh
+            monkeypatch.setattr(login, "session", lambda handler: fresh if handler is at_the_page else None)
+            # Binding a new view for the same user must never revive the one doing the poll.
+            assert _ask(app, at_the_page, "GET", path)[0] == 404
+
+        monkeypatch.setattr(job.output, "wait", sign_out_and_back_in)
+        status, answer = _ask(app, at_the_page, "GET", path, query={"since": "999", "wait": "1"})
+        assert status == 403 and "t-123" not in repr(answer)
+        puller.go.set()
+        job.thread.join(10)
+        assert not job.running and job.output.text == ""  # the late write was discarded too
+    finally:
+        puller.go.set()
+        app.stop()
+
+
+@proves
+def test_only_the_owner_sees_the_job_in_status_while_running_and_after_it_ends(at_the_page):
     app, puller, lines = _app()
     try:
         _begun(app, at_the_page, puller)
         status, theirs = _ask(app, PROGRAM, "GET", "/api/machines/puller")
-        assert status == 200 and set(theirs["setup"]) == {*Setup.STATE, "hook"}
-        assert theirs["setup"]["running"] is True and theirs["setup"]["action"] == "pull"
-        assert "t-123" not in repr(theirs["setup"])
+        assert status == 200 and theirs["setup"] is None
+        assert "t-123" not in repr(theirs)
         status, mine = _ask(app, at_the_page, "GET", "/api/machines/puller")
         assert mine["setup"]["lines"] == ["pulling img: its token is t-123"] and mine["setup"]["running"] is True
         puller.go.set()
-        app._setups["puller"].thread.join(10)
-        theirs = _ask(app, PROGRAM, "GET", "/api/machines/puller")[1]["setup"]
-        assert theirs["running"] is False and theirs["ok"] is True  # how it ended, for the page of anyone to draw
-        assert "answer" not in theirs and "lines" not in theirs and "done" not in theirs and "error" not in theirs
-        assert _ask(app, PROGRAM, "GET", "/api/machines")[1]["machines"][0]["setup"] == theirs  # every status alike
-        assert _ask(app, PROGRAM, "GET", "/api/status")[1]["machines"]["puller"]["setup"] == theirs
+        app._work(at_the_page).job("puller").thread.join(10)
+        assert _ask(app, PROGRAM, "GET", "/api/machines/puller")[1]["setup"] is None
+        assert _ask(app, PROGRAM, "GET", "/api/machines")[1]["machines"][0]["setup"] is None
+        assert _ask(app, PROGRAM, "GET", "/api/status")[1]["machines"]["puller"]["setup"] is None
         mine = _ask(app, at_the_page, "GET", "/api/machines/puller")[1]["setup"]
+        assert mine["running"] is False and mine["ok"] is True
         assert mine["answer"]["said"] == "img pulled into the vault's folder" and mine["lines"][-1] == "pulled"
-        assert app.machine_status(puller)["setup"] == theirs  # read by the platform's own code, naming no one
+        assert app.machine_status(puller)["setup"] is None  # read by the platform's own code, naming no one
+        assert "t-123" not in repr(lines)
     finally:
         puller.go.set()
         app.stop()

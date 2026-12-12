@@ -12,24 +12,12 @@ import threading
 import time
 from collections.abc import Callable
 
-from liminal_libs import docker as docker_mod
-from liminal_libs.logs import Logger
-try:
-    from liminal_libs.logs import console, install as install_logs, timed
-except ImportError:  # a liminal-libs before 1.115.0 (its floor): the platform still starts, its steps untimed
-    from contextlib import nullcontext as _nullcontext
-
-    def install_logs(source, log=None):  # noqa: D103 - nothing installed
-        return None
-
-    def timed(log, label, clock=None):  # noqa: D103 - nothing measured
-        return _nullcontext()
-
-    def console(source):  # noqa: D103 - printed as before
-        return lambda msg: print(msg, flush=True)
+from liminal_libs import deployment, docker as docker_mod
+from liminal_libs.apps import Refused
+from liminal_libs.logs import Logger, console, install as install_logs, timed
 
 from . import __version__
-from .app import PlatformApp, as_the_page, facts, platform_dir
+from .app import PlatformApp, as_the_page, facts, platform_dir, start_serving
 
 QUIET_SECONDS = 600.0
 # 0.31.0: on POSIX (the Linux platform, WSL's among them) these end the serve as Ctrl+C does, so the platform stops
@@ -185,14 +173,17 @@ def cmd_serve(args) -> int:
     folder = platform_dir()
     log = Logger(folder / "logs" / "platform.log", source="platform")  # each line stamped, its pid, `platform`
     install_logs("platform", log)  # the process's logging records and an uncaught traceback, stamped there
+    start_serving(log)
     app = _app(log, once=False)
     port = args.port if args.port is not None else app.port()
-    serve_databases(app)
+    if not deployment.hosted():
+        serve_databases(app)
     ending = Ending(log=app.log, name="platform")
     end_on_signals(ending)  # kept until the process ends: a signal while it stops changes nothing
     console("platform")(f"platform: its page at {app.url(port)} (Ctrl+C to stop)")  # stamped, as the log's lines
     try:
-        app.serve(port, open_browser=not args.no_browser, until_quiet=QUIET_SECONDS if args.until_quiet else None,
+        app.serve(port, open_browser=not deployment.hosted() and not args.no_browser,
+                  until_quiet=QUIET_SECONDS if args.until_quiet else None,
                   stop=ending)
     finally:
         if not app.stopping:  # 0.35.0: serve's own end stopped it already (once): only a serve that never began
@@ -202,16 +193,23 @@ def cmd_serve(args) -> int:
 
 def cmd_status(args) -> int:
     app = _app(lambda m: None)
-    f = facts()
-    print(f"{f['host']}: {f['system']} {f['release']} on {f['machine']}, {f['cpus']} cpus, {f['memoryMb']} MB, Python {f['python']}")
-    d = docker_mod.Docker(env={}).describe()
-    print("docker on this machine: " + (f"engine {d['engine']}" if d["available"] else d.get("problem", "not installed")))
+    if not deployment.hosted():
+        f = facts()
+        print(f"{f['host']}: {f['system']} {f['release']} on {f['machine']}, {f['cpus']} cpus, {f['memoryMb']} MB, Python {f['python']}")
+        d = docker_mod.Docker(env={}).describe()
+        print("docker on this machine: " + (f"engine {d['engine']}" if d["available"] else d.get("problem", "not installed")))
     for name, m in app.machines().items():
-        if not app.enabled(name):
-            print(f"{name}: {m.title}; disabled")
+        try:
+            if not app.enabled(name):
+                with app.authorize_hook(None, m, "status"):
+                    print(f"{name}: {m.title}; disabled")
+                continue
+            with as_the_page():  # the status as drawn on the page, with no Login proof from the shell
+                answer = app.machine_status(m)
+        except Refused as e:
+            if e.status != 403:
+                raise
             continue
-        with as_the_page():  # 0.42.3: what its page draws, asked as its page (the shell names no one)
-            answer = app.machine_status(m)
         st = answer["status"]
         if answer.get("state") == "unmet":  # 0.40.0: its needs, in the page's words
             sort = (answer.get("needs") or {}).get("sort")
@@ -230,18 +228,25 @@ def cmd_machine(args) -> int:
     app = _app(print)
     try:
         m = app.machine(args.name)
-    except Exception as e:  # noqa: BLE001 - said
+        if args.action in ("enable", "disable"):
+            app.set_enabled(m.name, args.action == "enable")
+            print(f"{m.name}: {args.action}d")
+            return 0
+        if args.action == "status":
+            with as_the_page():
+                answer = app.machine_status(m)
+            print(json.dumps(answer["status"], indent=1))
+            return 0
+        # No credentials on the command line. A shell or a page marker is never proof of admin.
+        dispatch = app._program if args.action in ("setup", "run") else app.authorize_hook
+        with dispatch(None, m, args.action):
+            return _machine_action(app, m, args)
+    except (Refused, PermissionError) as e:
         print(str(e), file=sys.stderr)
         return 2
-    if args.action in ("enable", "disable"):
-        app.set_enabled(m.name, args.action == "enable")
-        print(f"{m.name}: {args.action}d")
-        return 0
-    if args.action == "status":
-        with as_the_page():  # 0.42.3: what its page draws, asked as its page (the shell names no one)
-            answer = app.machine_status(m)
-        print(json.dumps(answer["status"], indent=1))
-        return 0
+
+
+def _machine_action(app, m, args) -> int:
     if not app.enabled(m.name):
         print(f"{m.name} is disabled: liminal-platform machine {m.name} enable", file=sys.stderr)
         return 2
@@ -277,7 +282,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_serve)
     st = sub.add_parser("status", help="the machine, Docker, the machine plugins and the Docker instances")
     st.set_defaults(func=cmd_status)
-    m = sub.add_parser("machine", help="one machine plugin: status | setup [STEP ...] | run -- COMMAND | instances | enable | disable")
+    m = sub.add_parser(
+        "machine", help="one machine plugin: status | setup [STEP ...] | run -- COMMAND | instances | enable | disable",
+        description="Setup, run and protected hooks require Login to verify an administrator. "
+                    "A local shell alone supplies no proof.")
     m.add_argument("name")
     m.add_argument("action", choices=("status", "setup", "run", "instances", "enable", "disable"))
     m.add_argument("rest", nargs="*")

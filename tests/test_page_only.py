@@ -3,8 +3,8 @@ for platform, basically a protocol plugin that mediates MCP connections to resou
 plugin says only its page asks (the MCP plugin's decisions: a call allowed, a grant, a token shown once) is never asked
 by another plugin. A plugin's ask of it through the platform is refused (403), in the library's words, and noted as an
 ask that failed. Over HTTP (POST /api/machines/{name}/ask, and /job for one of its JOB_HOOKS) it is asked when the
-login says the person at the browser is there (App.present True) or when the platform holds no login (None), and
-refused (401) when it says they are not (False). The page is then its asker, for the hook and inside the job's own
+login says the person at the browser is there (App.present True) and refused (401) without that proof.
+The page is then its asker, for the hook and inside the job's own
 thread. A thread that was handed no asker is refused it, and so is every hook of a plugin whose words cannot be read. A
 plugin that says neither word is asked as before. 0.42.2: a read is never refused for the login's word; the login is
 shown it only to say who asks it, the page or no one (test_page_draws.py).
@@ -119,7 +119,7 @@ def _apps(*plugins, lines=None):
 
 def _ended(app, name: str) -> dict:
     """The job just started for `name`, waited for: its state as its panel reads it."""
-    job = app._setups[name]
+    job = app._work(None).job(name)
     job.thread.join(10)
     assert not job.thread.is_alive(), "the job never ended"
     return job.describe()
@@ -158,7 +158,7 @@ def test_over_http_it_is_refused_when_the_login_says_you_are_not_there():
         job = {"action": "hook", "hook": "approve", "args": ["x"]}
         status, said, *_ = app.api(request, "POST", "/api/machines/decider/job", {}, job)
         assert status == 401 and said["words"].startswith("A decider's approve is asked only from its page")
-        assert decider.asked == [] and "decider" not in app._setups and lines == []  # no job begun, nothing logged
+        assert decider.asked == [] and not app._workers and lines == []  # no job begun, nothing logged
 
         def fails(handler):
             raise RuntimeError("the proof could not be read")
@@ -181,7 +181,7 @@ def test_over_http_it_is_asked_when_the_login_says_you_are_there(person, monkeyp
             assert isinstance(app.login_object(), person) and app.login_object().asked == [None]
             monkeypatch.setattr(person, "shown", False)  # signed out: the same ask is refused
             assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t1"]})[0] == 401
-        app.present = lambda handler: True
+        monkeypatch.setattr(person, "shown", True)  # a live session owns the job
         assert _api(app, "POST", "/api/machines/decider/ask", {"hook": "decide", "args": ["t2", "deny"]})[0] == 200
         job = {"action": "hook", "hook": "approve", "args": ["x"]}
         assert _api(app, "POST", "/api/machines/decider/job", job)[0] == 202
@@ -189,7 +189,7 @@ def test_over_http_it_is_asked_when_the_login_says_you_are_there(person, monkeyp
         main = threading.current_thread().name
         # the page is the asker, for the hook and inside the job's own thread, handed over where it was started
         assert decider.asked == [("decide", PAGE, main), ("decide", PAGE, main), ("approve", PAGE, "setup-decider")]
-        assert app._setups["decider"].asker == (PAGE if asking is not None else None)
+        assert app._work(None).job("decider").asker == (PAGE if asking is not None else None)
     finally:
         app.stop()
 
@@ -279,20 +279,11 @@ def test_every_hook_of_a_plugin_whose_words_cannot_be_read_is_refused():
         app.stop()
 
 
-def test_on_a_library_before_the_two_words_the_platform_holds_them_itself(monkeypatch):
-    """A liminal-libs before 1.66.0 has neither apps/asking.py, internal.py's reading of the two words nor App.present:
-    the platform reads the words from the plugin itself and holds them all the same. Over HTTP a hook only other
-    plugins ask is refused; one only its page asks is refused too since 0.42.2: with no proof to ask no one is shown
-    to be there, where it was asked for anyone until then (the platform needs liminal-libs 1.103.0, which has the
-    proof). A plugin's ask of one only its page asks is refused, and of one only other plugins ask, asked; words it
-    cannot read refuse every hook."""
+def test_losing_the_presence_proof_does_not_open_either_audience(monkeypatch):
+    """A failed proof closes page hooks. Plugin-only and malformed declarations remain guarded."""
     from test_plugin_only import Harness, Minter
 
-    import liminal_platform.app as app_module
-
-    monkeypatch.setattr(app_module, "asking_mod", None)
-    monkeypatch.setattr(app_module, "internal_mod", None)
-    monkeypatch.delattr(App, "present", raising=False)
+    monkeypatch.setattr(App, "present", None)
     decider, agent, minter, harness, unreadable = Decider(), Agent(), Minter(), Harness(), Unreadable()
     app = _apps(decider, agent, minter, harness, unreadable)
     try:
@@ -302,15 +293,13 @@ def test_on_a_library_before_the_two_words_the_platform_holds_them_itself(monkey
                                                  "plugin: agent asked it."}
         assert decider.asked == []
         status, said = _api(app, "POST", "/api/machines/minter/ask", {"hook": "mint", "args": []})
-        assert status == 403 and said["words"] == ("minter's mint is asked only by another plugin, never from a page, "
-                                                   "by a program or by minter itself.")
+        assert status == 403 and said["words"] == "minter's mint is asked only by another plugin, never from a page or by a program."
         assert harness.open_window()["token"] == "made"
         with pytest.raises(Refused) as own:
             minter.mint_my_own()
         assert own.value.status == 403
         assert "mint" not in PlatformApp.asks(minter) and "decide" in PlatformApp.asks(decider)
         status, said = _api(app, "POST", "/api/machines/unreadable/ask", {"hook": "look", "args": []})
-        assert status == 403 and said["words"] == ("unreadable: who may ask its hooks cannot be read (PAGE_ONLY_HOOKS "
-                                                   "must be a tuple of str), so it is asked nothing")
+        assert status == 403 and "who may ask its hooks cannot be read" in said["words"]
     finally:
         app.stop()

@@ -5,8 +5,8 @@ library now lists them on the service plugin's page (its Set aside table: the se
 with a Remove… of each alone, and notes them beside the service's state on its container plugin's page. The page draws
 both as it draws every plugin's tables and forms: nothing of the platform's own page changed for it. This holds them
 at the platform's door: GET /api/machines/{name} gives the table and the form, and the Remove… (service_change
-remove_aside) is a hook a person signed in at the page asks alone, answered with the container plugin's plan to approve
-(the approval dialog, as every service change), refused (401) to a program on this machine.
+remove_aside) requires a signed-in admin on the page. The engine guard runs before the page check. The admin
+receives the container plugin's plan to approve, as for every service change.
 
 The library's stand-ins: a service plugin on its ContainedService base installed through servicestandins.ServiceWorld,
 then held by the platform; nothing is served, no port is opened, no process is started (conftest's no_outside)."""
@@ -94,13 +94,14 @@ def held(tmp_path):
 
     svc = _service()
     world = ServiceWorld(svc, folder=tmp_path)
-    assert world.install("ci", "no", "no", 2048, 8080)["ok"]
+    app = PlatformApp(log=lambda m: None, login=world.login, machines={world.host.name: world.host, svc.name: svc},
+                      assistants={})
+    with app.authorize_hook(None, svc, "service_install"):
+        assert world.install("ci", "no", "no", 2048, 8080)["ok"]
     current = C.container_name(SID, "controller")
     aside = C.failed_name(SID, "controller", STAMP)
     world.fake.containers[aside] = {**copy.deepcopy(world.fake.containers[current]), "name": aside,
                                     "id": secrets.token_hex(32), "state": "exited", "exit": 1}
-    app = PlatformApp(log=lambda m: None, login=world.login, machines={world.host.name: world.host, svc.name: svc},
-                      assistants={})
     for p in (world.host, svc):
         app.attach(p)
     world.host.forget_targets()
@@ -128,14 +129,17 @@ def test_the_service_plugins_page_lists_what_is_set_aside_with_a_remove_of_each(
     assert f"1 set aside by a failed update, each with its log ({aside})" in rows[0][2]["sub"]
 
 
-def test_removing_one_alone_is_the_pages_and_answers_its_plan_to_approve(held):
+def test_removing_one_alone_is_the_pages_and_answers_its_plan_to_approve(held, monkeypatch):
     app, world, svc, aside = held
     ask = {"hook": "service_change", "args": ["remove_aside", "ci", aside]}
     for said in (False, None):  # a program on this machine, a browser not signed in; a platform with no login
-        app.present = lambda handler, said=said: said
-        status, _got = _api(app, "POST", f"/api/machines/{svc.name}/ask", ask)
-        assert status == 401
-    app.present = lambda handler: True  # the page a person is signed in at
+        with monkeypatch.context() as patch:
+            patch.setattr(app, "present", lambda handler, *a, **kw: said)
+            status, _got = _api(app, "POST", f"/api/machines/{svc.name}/ask", ask)
+            assert status == 403
+            # Even after a successful engine check, loss of page presence refuses the change.
+            patch.setattr(app, "present", lambda handler, *a, **kw: True if kw.get("flags") else said)
+            assert _api(app, "POST", f"/api/machines/{svc.name}/ask", ask)[0] == 401
     status, got = _api(app, "POST", f"/api/machines/{svc.name}/ask", ask)
     assert status == 200, got
     answer = got.get("answer", got)

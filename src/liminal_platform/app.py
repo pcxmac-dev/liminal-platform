@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import itertools
 import json
 import math
@@ -42,14 +43,19 @@ from http import HTTPStatus
 from pathlib import Path
 
 from liminal_libs import docker as docker_mod
-from liminal_libs import layout, lifecycle, logbook
+from liminal_libs import deployment, layout, lifecycle, logbook
 from liminal_libs import facts as facts_mod  # this machine's facts, read without sending anything (liminal-libs 1.103.0)
 from liminal_libs import needs as needs_mod  # what a plugin needs of the machine, and its judgement (1.103.0)
 from liminal_libs import proc as proc_mod  # whether a process of the ledger still runs (_busy)
-from liminal_libs.apps import App, EnvironmentLogin, Refused, TrayItem, Unauthorized, program_name, saved_variables
+from liminal_libs.apps import App, EnvironmentLogin, Refused, TrayItem, Unauthorized, saved_variables
 from liminal_libs.apps import databases as db_section  # the Databases section's overview and forms (liminal-libs 1.90.0)
 from liminal_libs.apps.platform import Platform  # the platform's core, the base the apps inherit (liminal-libs 1.90.0)
-from liminal_libs.machines.terminal import Output, Terminal
+from liminal_libs.apps import as_user, asking_login
+from liminal_libs.apps.app import APIS_PATH, CODEBASE_PATH
+from liminal_libs.apps.login import pairs_wanted
+from liminal_libs.apps.authorization import keep as keep_setting, keeps as keeps_settings, recall as recall_setting
+from liminal_libs.apps.scope import Scope
+from liminal_libs.machines.terminal import Output, WorkRegistry
 from liminal_libs.web import WRITE_HEADER
 
 from .routes import ROUTES  # its own routes, as its Internal API lists them: plain rows, nothing imported with them
@@ -59,16 +65,45 @@ try:  # a declared tab's id (url-safe) and the fewest seconds between its asks, 
 except ImportError:  # a library from before its tabs: no plugin of it declares one, and a tab is what apps/tabs.py makes
     TAB_ID, TAB_MIN_EVERY = re.compile(r"[A-Za-z0-9_-]{1,40}"), 1.0
 
-try:  # what a plugin shares with its app, read from the plugin itself (liminal-libs 1.63.0's internal.py)
-    from liminal_libs import internal as internal_mod
-except ImportError:  # an older library: no status carries `internal` (the page says so), its reads are the platform's
-    internal_mod = None
+from liminal_libs import internal as internal_mod
+from liminal_libs.apps import asking as asking_mod
 
-try:  # who asks a hook, handed over in so many words (liminal-libs 1.66.0's apps/asking.py): the page, or a plugin
-    from liminal_libs.apps import asking as asking_mod
-except ImportError:  # an older library hands no asker over: the platform's own gates read the two words themselves
-    asking_mod = None
-PAGE = getattr(asking_mod, "PAGE", "page")  # the asker of a request from the page, and of a job it started
+PAGE = asking_mod.PAGE
+# Also available to the frame's callbacks (tray, needs, APIs), which take no handler.
+_REQUEST = threading.local()
+_ABSENT = object()
+
+
+def _handler():
+    return getattr(_REQUEST, "handler", None)
+
+
+def _request_scope(dispatch):
+    """The frame lends its request vault via as_user. Never hand a handler to a worker."""
+    @functools.wraps(dispatch)
+    def handle(self, handler, *args, **kwargs):
+        before = getattr(_REQUEST, "handler", _ABSENT)
+        _REQUEST.handler = handler
+        try:
+            return dispatch(self, handler, *args, **kwargs)
+        except PermissionError:
+            raise Refused(HTTPStatus.FORBIDDEN, "This session cannot access that resource.") from None
+        finally:
+            if before is _ABSENT:
+                del _REQUEST.handler
+            else:
+                _REQUEST.handler = before
+    return handle
+
+
+def start_serving(log):
+    """Match the held Login's scope, including its local fallback, before any plugin can run."""
+    scope = Scope.find()
+    if scope is None:
+        directory = os.environ.get("LIMINAL_LOGIN_DIR", "").strip()
+        scope = Scope.local(layout.home() or (Path(directory) if directory else layout.data_dir() / "login"))
+    return deployment.start_serving(address="127.0.0.1", scope_kind=scope.kind, log=log)
+
 
 # 0.43.0 (D23 N10 (a), T43; Desktop/planning/logs/2026-12-03/net-logging/design-v2-final.md): a plugin's hooks whose
 # answer is a log's lines (its LOG_HOOKS, liminal-libs 1.118.0: a model server's log_of) are the admin's alone (Q7:
@@ -144,72 +179,14 @@ class _Within:
     """A plugin as liminal_libs.docker.instances asks it (0.43.0, the T43 verify's blocking 2): its name, and its
     instances() asked inside its emitter (`inside`: PlatformApp._inside), so what it logs there is its record."""
 
-    def __init__(self, m, inside):
-        self.m, self.name, self._inside = m, getattr(m, "name", ""), inside
+    def __init__(self, m, app):
+        self.m, self.name, self.app = m, m.name, app
 
     def instances(self):
-        with self._inside(self.m):
+        with self.app.authorize_hook(_handler(), self.m, "instances"), self.app._inside(self.m):
             return self.m.instances()
 
 
-_TEED: dict = {}  # job_output's class for each output class (the library's Output, or a test's stand-in for an older)
-
-
-TEE_HELD = 64 * 1024  # characters of a line written in pieces held for its end at the most (job_output)
-
-
-def job_output(echo=None):
-    """A job's output (0.43.0, T43): the library's Output (the one this module names when the job is made), each line
-    its work gives it (`log(line)`: a setup's step, an install's lines) also its plugin's record at info (`echo`, the
-    plugin's emitter), as it is shown on the page. The T43 review's n7: text written to it (`write`) is teed too, a
-    record a line, the end of a line not ended yet held (TEE_HELD at the most) until its end or the job's."""
-    base = Output
-    cls = _TEED.get(base)
-    if cls is None:
-        class JobOutput(base):
-            def __call__(self, line: str) -> None:
-                self._calling.inside = True  # (its write is the library's own: the line is said once, here)
-                try:
-                    base.__call__(self, line)
-                finally:
-                    self._calling.inside = False
-                echo = getattr(self, "_echo", None)
-                if echo is not None and (not isinstance(line, str) or line.strip()):  # (0.43.1: a blank one, none)
-                    say(echo, "info", line)
-
-            def write(self, text: str) -> None:
-                base.write(self, text)
-                if getattr(self._calling, "inside", False) or getattr(self, "_echo", None) is None or not text:
-                    return
-                with self._teeing:
-                    held = self._tee_held + text
-                    *lines, held = held.split("\n")
-                    if len(held) > TEE_HELD:
-                        lines, held = [*lines, held], ""
-                    self._tee_held = held
-                for line in lines:
-                    if line.strip():  # (a blank line is no record, as the library's children leave one out)
-                        say(self._echo, "info", line.rstrip("\r"))
-
-            def finish(self) -> None:
-                with self._teeing:
-                    held, self._tee_held = self._tee_held, ""
-                if held.strip() and getattr(self, "_echo", None) is not None:  # (0.43.1: a tail of spaces, none)
-                    say(self._echo, "info", held.rstrip("\r"))
-                base.finish(self)
-        cls = _TEED.setdefault(base, JobOutput)
-    out = cls()
-    out._echo = echo
-    out._calling = threading.local()
-    out._teeing = threading.Lock()
-    out._tee_held = ""
-    return out
-
-
-try:  # a preference read and kept through the login, the file the fallback (liminal-libs 1.88.0; Monday list item 21)
-    from liminal_libs.apps.authorization import keep as keep_setting, keeps as keeps_settings, recall as recall_setting
-except ImportError:  # an older library: plugins.json alone, as before
-    keep_setting = keeps_settings = recall_setting = None
 PLUGINS_PAIR = "platform-plugins"  # the plugins switched off and hidden, as a preference pair of the user's login store
 # 0.40.0: the internet switch (the user's answer 3, 2026-11-25: "A switch at the Plugins tab's head, kept in the user's own
 # login store"): its rule held in memory, each judgement reading it from there; kept as this preference pair of the
@@ -541,53 +518,12 @@ def rpc_hook(plugin) -> str:
     return hook if isinstance(hook, str) and hook.isidentifier() else ""
 
 
-def _words_of(word: str, value) -> tuple[str, ...]:
-    """One of the two words as a plugin says it, read here for a library before 1.66.0: a tuple (or a list) of hooks'
-    names; a ValueError for anything else, so a gate that asks it refuses."""
-    if isinstance(value, (tuple, list)) and all(isinstance(h, str) for h in value):
-        return tuple(value)
-    raise ValueError(f"{word} must be a tuple of str")
-
-
 def gated(plugin) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """(the hooks a plugin says only another plugin asks: its PLUGIN_ONLY_HOOKS; those it says only its page asks: its
-    PAGE_ONLY_HOOKS), 0.34.0. As liminal-libs 1.66.0 reads them (internal.plugin_only and page_only: a base's names stay
-    its subclasses'); with an older library, as the plugin's own attributes say them. Each () when it says none. A
-    ValueError when either cannot be read, or is not a tuple of words: a gate that asks it refuses."""
-    plugin_only = getattr(internal_mod, "plugin_only", None) if internal_mod is not None else None
-    page_only = getattr(internal_mod, "page_only", None) if internal_mod is not None else None
-    try:
-        if callable(plugin_only) and callable(page_only):
-            return tuple(plugin_only(plugin)), tuple(page_only(plugin))
-        return (_words_of("PLUGIN_ONLY_HOOKS", getattr(plugin, "PLUGIN_ONLY_HOOKS", ())),
-                _words_of("PAGE_ONLY_HOOKS", getattr(plugin, "PAGE_ONLY_HOOKS", ())))
-    except ValueError:
-        raise
-    except Exception as e:  # noqa: BLE001 - a word that cannot be read is one the gates refuse on
-        raise ValueError(f"who may ask its hooks cannot be read ({type(e).__name__}: {e})") from None
+    return internal_mod.plugin_only(plugin), internal_mod.page_only(plugin)
 
 
 def refusal(plugin, hook: str, who) -> str:
-    """Why `who` may not ask a plugin's `hook`, in words; "" when it may (0.34.0). `who` is PAGE (its page, or a job its
-    page started), another plugin's name, or None (an ask that names no one). liminal-libs 1.66.0's own rule
-    (asking.refusal); with an older library the same rule here, on the words as gated() reads them: a hook in neither
-    word is never refused; one only other plugins ask is refused to the page, to no one and to its own plugin; one only
-    its page asks is refused to anyone else; and when the words cannot be read, every hook of that plugin."""
-    if asking_mod is not None:
-        return asking_mod.refusal(plugin, hook, who)
-    name = str(getattr(plugin, "name", "") or "a plugin")
-    try:
-        by_plugins, by_page = gated(plugin)
-    except ValueError as e:
-        return f"{name}: who may ask its hooks cannot be read ({e}), so it is asked nothing"
-    said = f"{name}'s {hook}"
-    if hook in by_plugins and hook in by_page:
-        return f"{said} is said to be asked only by other plugins and only from its page, so no one can ask it."
-    if hook in by_page and who != PAGE:
-        return f"{said} is asked only from its page, never by another plugin: {who or 'no one'} asked it."
-    if hook in by_plugins and who in (None, PAGE, name):
-        return f"{said} is asked only by another plugin, never from a page, by a program or by {name} itself."
-    return ""
+    return asking_mod.refusal(plugin, hook, who)
 
 
 def not_by_name(plugin) -> set[str]:
@@ -606,26 +542,14 @@ def _plugin_only(plugin) -> tuple[str, ...]:
         return ()
 
 
-def _page_only(plugin) -> tuple[str, ...]:
-    """Its PAGE_ONLY_HOOKS as gated() reads them; none when they cannot be read (every gate refuses it then)."""
-    try:
-        return gated(plugin)[1]
-    except ValueError:
-        return ()
-
-
 def person_alone(plugin, hook: str) -> bool:
     """Whether an ask of a plugin's `hook` over HTTP waits for the login's word that a person is at the page (0.42.0;
     the user, 2026-11-26: "Yes, closed by default"). With liminal-libs 1.107.0 (internal.audience): every hook but
     one the plugin declares a read anyone here may ask (its READ_HOOKS, a tab of its own), so a hook it declares for
     no one, and a service other plugins ask (its SERVICE_HOOKS) asked here by name, is a person's alone over HTTP.
-    With an older library: the hooks its PAGE_ONLY_HOOKS name, as before. True when its words cannot be read (every
-    ask of it is refused all the same)."""
-    audience = getattr(internal_mod, "audience", None) if internal_mod is not None else None
-    if not callable(audience):
-        return hook in _page_only(plugin)
+    An unreadable audience never opens a hook."""
     try:
-        return audience(plugin, hook) != "read"
+        return internal_mod.audience(plugin, hook) != "read"
     except Exception:  # noqa: BLE001 - words that cannot be read open nothing
         return True
 
@@ -649,36 +573,23 @@ def on_open(status, asks, page: bool) -> tuple:
     return rest, (hook if page and isinstance(hook, str) and hook in asks else "")
 
 
-def _asker() -> str | None:
-    """Who asks now, as the library hands it over (asking.asker): PAGE, a plugin's name, or None. None with a library
-    before 1.66.0, which hands no one over."""
-    return asking_mod.asker() if asking_mod is not None else None
-
-
-def _asked_by(who):
-    """The asker for a block, in this thread alone (asking.asking): PAGE, a plugin's name, or None for no one; the
-    one before put back after it. Nothing with an older library."""
-    return asking_mod.asking(who) if asking_mod is not None else contextlib.nullcontext()
+_asker = asking_mod.asker
+_asked_by = asking_mod.asking
 
 
 def as_the_page():
     """The page as the asker for a block (_asked_by(PAGE)): the command line's reads of a plugin's status (0.42.3,
     Monday list item 7), which print what the page draws of it, though the shell they run in names no one. A plugin
     tells its page's status from no one's (the Hyper-V, eBPF and Namecheap plugins keep what is its page's out of
-    one naming no one), so its page is named here as the page's own routes name it. Nothing with an older library."""
+    one naming no one), so its page is named here as the page's own routes name it. This proves no admin rights."""
     return _asked_by(PAGE)
 
 
 def _handed(target):
-    """`target` carrying the asker of this moment into the thread that runs it (asking.handed: a job's hand-over, read
-    where the job is started, set in its own thread); `target` itself with an older library. The asking person's login
+    """Carry the approved asker from the request to the worker via asking.handed. The asking person's login
     goes with it too (item 21, liminal-libs 1.88.0: it is each thread's own, so a job's thread would otherwise keep, or
     record a licence accepted in its hook as, the platform's own login, not the person who started it)."""
-    handed = asking_mod.handed(target) if asking_mod is not None else target
-    try:
-        from liminal_libs.apps import as_user, asking_login
-    except ImportError:  # a library before 1.88.0: nothing per person to carry
-        return handed
+    handed = asking_mod.handed(target)
     login = asking_login()
     if login is None:
         return handed
@@ -795,10 +706,6 @@ class Setup:
     the page's routes) is read there and set in its own thread, so its hook is asked as it was asked to run: never
     from what the thread happens to inherit."""
 
-    # 0.42.2: what is said of a job to a reader who is not shown to be at the page (describe, not `whole`): that it
-    # runs, since when and whether it can be stopped, and how it ended; its lines and its answer are its page's alone
-    STATE = ("machine", "action", "steps", "running", "startedAt", "ok", "cancels", "cancelling", "cancelled")
-
     def __init__(self, machine, steps, action: str = "setup", traffic=None, by: str = "platform", call=None, log=None,
                  emitter=None):
         self.machine = machine
@@ -809,9 +716,9 @@ class Setup:
         self.hooked = call is not None  # a hook asked as a job, said after its call is let go
         self.answer = None  # that answer, once it is in
         self.refused: HookRefused | None = None  # its refusal before its first line, naming what accepts it (an ask's)
-        # 0.43.0 (T43): its plugin's; its lines and its records go there (the platform's emitter_of, handed over)
+        # Only explicit plugin records go to the emitter. The private output has one owner.
         self.emitter = emitter if emitter is not None else emitter_of(machine)
-        self.output = job_output(self.emitter)
+        self.output = Output()
         self.done: list[dict] | None = None
         self.error: str | None = None
         self.started = time.time()
@@ -843,8 +750,6 @@ class Setup:
         except Exception as e:  # noqa: BLE001 - the page gets the words
             self.error = f"{type(e).__name__}: {e}"
             self.done = []
-            if not self.cancelling:  # (the T43 review's m4: its record made here, with its traceback)
-                say(self.emitter, "exception", f"{self.action} failed: {self.error}")
             accept = _accepting(e) if self.call is not None and isinstance(e, (TypeError, ValueError, LookupError)) else None
             if accept and not self.output.end:  # before its first line: the page offers it as a second confirmation
                 self.refused = HookRefused(HTTPStatus.BAD_REQUEST, self.error, str(e), accept)
@@ -860,12 +765,6 @@ class Setup:
             how = "" if ok else ": cancelled" if self.stopped else ": it failed"
             self.traffic.record(self.by, self.machine.name, "change", f"{self.action} ended{how}",
                                 took, ok or self.stopped)  # asked to stop: no failure
-        if self.emitter is not None and not ok and not self.stopped:  # 0.43.0 (T43): its failures, its records
-            for d in self.done or []:  # (a raise: said where it was caught, with its traceback)
-                if isinstance(d, dict) and d.get("ok") is False:
-                    why = d.get("said") or d.get("detail") or ""
-                    step = d.get("step", "?")
-                    say(self.emitter, "warn", f"{self.action}: {step} failed" + (f": {why}" if why else ""))
         if self.log is not None:  # for performance review (0.42.5): every job's time in the platform's log
             how = "ok" if ok else "cancelled" if self.stopped else "failed"
             say(self.log, "warn" if how == "failed" else "info",  # (0.43.0: a failure a warning)
@@ -882,44 +781,29 @@ class Setup:
 
     @property
     def cancels(self) -> bool:
-        """Whether it can be asked to stop (0.31.0): a hook's job, the hook one the plugin names in its CANCEL_HOOKS,
-        its output one that takes a cancel (liminal-libs 1.62.0's Output; an older library's takes none)."""
-        can = callable(getattr(self.output, "cancel", None))
-        return can and self.hooked and self.action in cancel_hooks(self.machine)
+        """Only hooks that declare cancellation offer it on the page."""
+        return self.hooked and self.action in cancel_hooks(self.machine)
 
     @property
     def cancelling(self) -> bool:
-        """Whether it was asked to stop: its output's flag (never set with a library before 1.62.0)."""
-        return bool(getattr(self.output, "cancelled", False))
+        return self.output.cancelled
 
     def cancel(self) -> bool:
-        """Its work asked to stop: the flag of its output set (liminal-libs 1.62.0's Output.cancel) for the hook to see
-        between its steps, and whoever waits on it told; asked twice, nothing changes. False when nothing was asked: an
-        older library's output takes no cancel, or its work has ended already (a cancel that comes as it ends is too
-        late, and the job is said as it ended, never as cancelled)."""
-        cancel = getattr(self.output, "cancel", None)
-        if not callable(cancel):
-            return False
+        """The job's final result wins a race with a late cancel."""
         with self._ending:
-            if self.ended or getattr(self.output, "finished", False):
+            if self.ended or self.output.finished:
                 return False
-            cancel()
+            self.output.cancel()
         return True
 
-    def describe(self, since: int | None = None, last: int | None = None, whole: bool = True) -> dict:
-        """Its state; with `since`, the text printed after that offset (the panel's next part); `last`: only so many
-        lines. 0.31.0: `cancels` (it can be asked to stop: the page offers Cancel while it runs), `cancelling` (it was
-        asked) and `cancelled` (it had been asked when its work ended, and it has ended). 0.42.2: not `whole`, for a
-        reader who is not shown to be at the page: that a job runs or how it ended (STATE), never what it printed,
-        what each step said, its error's words or its answer."""
+    def describe(self, since: int | None = None, last: int | None = None) -> dict:
+        """The owner's state and output, optionally since an offset or limited to the last lines."""
         running, cancelling = self.running, self.cancelling
         ok = None if self.done is None else (self.error is None and all(d["ok"] is not False for d in self.done))
         out = {"machine": self.machine.name, "action": self.action, "steps": list(self.steps or ()), "running": running,
                "lines": self.lines[-last:] if last else self.lines, "done": self.done, "error": self.error,
                "startedAt": self.started, "ok": ok,
                "cancels": self.cancels, "cancelling": cancelling, "cancelled": self.stopped and not running}
-        if not whole:
-            return {**{k: out[k] for k in self.STATE}, **({"hook": True} if self.hooked else {})}
         if self.hooked:
             out["hook"], out["answer"] = True, self.answer
         if since is not None:
@@ -1118,7 +1002,10 @@ class PlatformApp(Platform):
         "Closed by default (0.42.0, liminal-libs 1.107.0): a hook a plugin answers and declares for no one (no "
         "READ_HOOKS, SERVICE_HOOKS, PLUGIN_ONLY_HOOKS, PAGE_ONLY_HOOKS, tab or RPC_HOOK names it) is its page's alone, "
         "as if PAGE_ONLY_HOOKS named it. Over HTTP every hook but a declared read waits for the login's word.",
-        "A read over HTTP is answered whoever asks, and its asker says who did (0.42.2): the page (asking.asker() is "
+        "D61 requires Login admin proof and deployment permission for flagged hooks, including reads and RPC. "
+        "Setup, updates and platform terminals require desktop admin proof. Jobs and terminals belong to the "
+        "signed-in account and are revoked on sign-out.",
+        "An unflagged read over HTTP names its asker (0.42.2): the page (asking.asker() is "
         "\"page\") when the login shows a person there; no one for a program, a browser not signed in, or a "
         "platform that holds no login. So for its status and what else its page draws by GET, and for a read asked "
         "by name.",
@@ -1132,14 +1019,18 @@ class PlatformApp(Platform):
         # its login: the user's environment variables, those saved after it started too (a setting entered on a page
         # holds across a restart), until the login app holds them (Login.save keeps one); a scratch preview's
         # (LIMINAL_PLATFORM_LOGIN=memory, 0.11.0): a copy of this process's, what the page saves kept in it alone
-        if login is None:
+        if not once:
+            start_serving(None)
+        if deployment.hosted():
+            login = None
+        elif login is None:
             memory = os.environ.get(LOGIN_VAR, "").strip().lower() == "memory"
             login = EnvironmentLogin(env=dict(os.environ)) if memory else EnvironmentLogin(saved=saved_variables)
         # (0.36.0: node_factory, liminal_net.Node unless a test's stand-in, for the Databases section's node)
         super().__init__(log, login, node_factory=node_factory)
         # a one-shot app (0.20.1): the command line's status and machine commands, answering and ending; a plugin it
         # attaches starts no background work of its own (a cloud's account reads, Dynamic DNS passes)
-        self.once = bool(once)
+        self.once = bool(once) or deployment.hosted()
         self._machines = machines  # by name; None: the registry's
         self._assistants = assistants  # by name; None: the registry's
         self._settings_of = settings  # () -> Settings: a test's; else the app's, read with its login
@@ -1156,7 +1047,9 @@ class PlatformApp(Platform):
         self._internet_recalled = False
         self._internet_kept = False
         self._unsaid: set[str] = set()  # the plugins whose Internal API could not be read: said once in the log
-        self._terminals: dict[str, Terminal] = {}  # a login terminal per plugin (the page's terminal panel)
+        self.work = WorkRegistry()
+        # Only lifecycle metadata, never a second way to look up a job or its output.
+        self._workers: set[tuple[str, str, threading.Thread, bool]] = set()
         self._terminal_of = terminal  # (argv, title) -> Terminal: a test's
         # 0.34.2: the clock a terminal's `seen` is read against (a test's moves), and the sweep that closes idle ones
         # while the platform is served (_start_sweep), with the event that ends it
@@ -1168,7 +1061,6 @@ class PlatformApp(Platform):
         self._disabled: set[str] | None = None  # read from the folder's plugins.json when first wanted
         self._hidden: set[str] | None = None  # the plugins hidden from the dock, read with them
         self._attaching = False  # set once attach_plugins ran: an enabled plugin is attached again
-        self._setups: dict[str, Setup] = {}
         self._lock = threading.Lock()
         self._active: tuple[float, list[str]] | None = None
         self._states: dict[str, str] = {}  # each plugin's state when last asked: active | disabled | invalid | unmet
@@ -1177,6 +1069,96 @@ class PlatformApp(Platform):
         self._stopping = False
         self._asking = 0
         self._asked = threading.Condition(self._lock)  # told as each ask ends
+
+    def make_login(self):
+        login = super().make_login()
+        if hasattr(login, "on_session_end"):
+            login.on_session_end = self.work.sign_out
+        return login
+
+    def _work(self, handler):
+        """Bind under Login's lock and the admission lock, in that order.
+
+        As in Login.bind_work, the token only checks liveness. Also match the vault
+        the frame lent the request and serialize admission with Platform.stop.
+        """
+        self._stopped_shows_no_one()
+        login = self.login_object()
+        if (getattr(login, "on_session_end", None) != self.work.sign_out
+                or not callable(getattr(login, "user_id", None))):
+            raise PermissionError("Login cannot revoke personal work")
+        session = login.session(handler)  # may sweep and revoke expired sessions outside its lock
+        with login._lock:
+            if (session is None or login._sessions.get(session.token) is not session
+                    or time.monotonic() - session.last > login.session_seconds
+                    or getattr(asking_login(), "session", session) is not session):
+                raise PermissionError("a live session is required")
+            realm, user = login.scope.url, session.user.name
+            remote = getattr(session, "remote", None)
+            identity = (realm, user) if remote is None else (realm, remote, user)
+            if not all(isinstance(v, str) and v.strip() for v in identity):
+                raise PermissionError("invalid Login identity")
+            uid = login.user_id(session)  # exactly the ID Login supplies to on_session_end
+            admin = remote is None and login.is_admin(session) is True
+            with self._lock:
+                self._refuse_stopping()
+                return self.work.for_user(uid, is_admin=admin)
+
+    def present(self, handler, plugin=None, hook="", *, flags=()):
+        if flags and handler is None and not hasattr(_REQUEST, "handler") and plugin is not None:
+            # A worker has no browser handler. Only an already authorized hand-off
+            # may ask a service, and the exact session must still be live.
+            vault = asking_login()
+            session = getattr(vault, "session", None)
+            if session is not None:
+                try:
+                    login = self.login_object()
+                    return (vault.app is login and getattr(session, "remote", None) is None
+                            and not refusal(plugin, hook, _asker()) and asking_mod.permitted(plugin, flags)
+                            and login.live_session(session) and login.is_admin(session) is True)
+                except Exception:
+                    return False
+        shown = super().present(handler, plugin, hook, flags=flags)
+        if shown is True and flags:
+            # Only a local session may exercise an admin capability, including in a job.
+            try:
+                session = self.login_object().session(handler)
+                return (session is not None and getattr(session, "remote", None) is None
+                        and getattr(asking_login(), "session", session) is session)
+            except Exception:
+                return False
+        return shown
+
+    @contextlib.contextmanager
+    def authorize_hook(self, handler, plugin, hook, *, flags=()):
+        # A root or engine plugin is off altogether when hosted, even its unflagged reads.
+        if deployment.hosted() and (internal_mod.declared(plugin, "ROOT_HOOKS")
+                                    or internal_mod.declared(plugin, "ENGINE_HOOKS")):
+            raise Refused(HTTPStatus.FORBIDDEN, "This plugin is disabled when hosted.")
+        if hook in ("terminal", "update_packages"):
+            # The same operation can be advertised as a named hook.
+            flags = (*flags, asking_mod.SPAWNS_USER_PROGRAM)
+        with super().authorize_hook(handler, plugin, hook, flags=flags):
+            yield
+
+    @contextlib.contextmanager
+    def _program(self, handler, m, hook):
+        """An independent route requirement, even if the plugin forgot to flag the hook."""
+        if self.present(handler, flags=(asking_mod.SPAWNS_USER_PROGRAM,)) is not True:
+            raise Refused(HTTPStatus.FORBIDDEN, "This operation requires a desktop admin.")
+        with self.authorize_hook(handler, m, hook, flags=(asking_mod.SPAWNS_USER_PROGRAM,)):
+            yield
+
+    def _visible(self, p, *hooks):
+        if not hooks and getattr(p, "KIND", "") == "assistant":
+            hooks = ("status", "not_for_here", "served", "keys_set", "free_note")
+        try:
+            for hook in hooks or ("status", "not_for_here"):
+                with self.authorize_hook(_handler(), p, hook):
+                    pass
+        except Refused:
+            return False
+        return True
 
     # -- who talks to whom (apps.traffic; the page's Connections) -------------------------------------------------
     def classify(self, method: str, path: str) -> str:
@@ -1202,7 +1184,21 @@ class PlatformApp(Platform):
         """The frame's picture with every platform plugin in it, attached or not, in its state (active, disabled, not
         valid); one disabled or not valid that nothing was said to is left out, named in `hidden`."""
         out = super().connections(last)
-        nodes = {n["id"]: n for n in out["nodes"]}
+        denied = {p.name: p for p in self._all_plugins() if not self._visible(p)}
+        # A platform-to-Login record can also name a restricted plugin's settings.
+        private = {n for p in denied.values() for k in getattr(p, "keys", ()) for n in k.names}
+
+        def visible(row):
+            if row["from"] in denied or row["to"] in denied:
+                return False
+            words = row["what"]
+            if row["kind"] == "login" and private.intersection(words.replace(",", " ").split()):
+                return False
+            return not denied.keys() & set(words.split("/"))
+
+        for key in ("links", "recent"):
+            out[key] = [r for r in out[key] if visible(r)]
+        nodes = {n["id"]: n for n in out["nodes"] if n["id"] not in denied}
         linked = {end for link in out["links"] for end in (link["from"], link["to"])}
         assistants, hidden = self.assistant_plugins(), []
         # 0.23.0 (the sphere; the user, 2026-11-11: "treat the plugins like a peripheral interface, and have them on the
@@ -1212,7 +1208,10 @@ class PlatformApp(Platform):
         # the whole periphery can be drawn
         quiet, interfaces = [], {}
         for name, p in {**self.machines(), **assistants}.items():
-            state = self._states.get(name) or ("disabled" if not self.enabled(name) else "unknown")
+            if name in denied:
+                continue
+            state = None if deployment.hosted() else self._states.get(name)
+            state = state or ("disabled" if not self.enabled(name) else "unknown")
             attached = self.plugin(name) is p
             face = interface_of(p)
             interfaces[face["id"]] = face
@@ -1262,11 +1261,8 @@ class PlatformApp(Platform):
         the file's, once (liminal-libs' recall), and the file is left as it was. They are the platform's login's, not a
         browser's: a plugin switched off is off for the whole process."""
         if self._disabled is None:
-            if recall_setting is not None:
-                saved = recall_setting(self.login_for(self.NAME), PLUGINS_PAIR, self._plugins_file,
-                                       label="the platform's plugins switched off and hidden")
-            else:
-                saved = self._plugins_file()
+            saved = recall_setting(self.login_for(self.NAME), PLUGINS_PAIR, self._plugins_file,
+                                   label="the platform's plugins switched off and hidden")
             saved = saved if isinstance(saved, dict) else {}
             try:
                 self._disabled = {n for n in saved.get("disabled", []) if isinstance(n, str)}
@@ -1294,16 +1290,14 @@ class PlatformApp(Platform):
         once could lose one's change, and the second rename found the part file gone. The whole read-change-write is
         now one step under the lock, through a part file of this process's own. 0.34.4: kept in the login's store when
         it keeps them (`_saved`), the file otherwise, or when the store refuses or cannot be reached."""
+        deployment.check_setting("platform plugin switches", None)
         with self._lock:
             self._saved()
             disabled, hidden = set(self._disabled), set(self._hidden or ())
             change(disabled, hidden)
             value = {"disabled": sorted(disabled), "hidden": sorted(hidden)}
-            if keep_setting is not None:
-                keep_setting(self.login_for(self.NAME), PLUGINS_PAIR, value, self._write_plugins_file,
-                             label="the platform's plugins switched off and hidden")
-            else:
-                self._write_plugins_file(value)
+            keep_setting(self.login_for(self.NAME), PLUGINS_PAIR, value, self._write_plugins_file,
+                         label="the platform's plugins switched off and hidden")
             self._disabled, self._hidden = disabled, hidden
 
     def enabled(self, name: str) -> bool:
@@ -1314,8 +1308,9 @@ class PlatformApp(Platform):
         hide switch next to enable for the dock on the right"). Hidden, its icon leaves the tray while it stays as it
         was: enabled or not, attached, asked; its row in the list, its page and Connections keep it. Kept across
         restarts. The answer: hidden or not, and the tray as it is now."""
-        self.platform_plugin(name)
-        self._keep(lambda disabled, hidden: (hidden.add if on else hidden.discard)(name))
+        m = self.platform_plugin(name)
+        with self.authorize_hook(_handler(), m, "hidden"), self.authorize_hook(_handler(), m, "status"):
+            self._keep(lambda disabled, hidden: (hidden.add if on else hidden.discard)(name))
         self.log(f"platform: {name} {'hidden' if on else 'visible'}")
         return {"name": name, "hidden": on, "tray": self.tray().as_dict()}
 
@@ -1326,6 +1321,14 @@ class PlatformApp(Platform):
         status, which the page draws at once: its two routes ask it as the page (0.42.3), and its detach is the
         platform's own act, as no one, as _settle's is."""
         m = self.platform_plugin(name)
+        handler = _handler()
+        with contextlib.ExitStack() as guards:
+            for hook in ("enable" if on else "disable", "enabled", "attach" if on else "detach", "not_for_here", "status"):
+                guards.enter_context(self.authorize_hook(handler, m, hook))
+            return self._change_enabled(m, on)
+
+    def _change_enabled(self, m, on):
+        name = m.name
         self._keep(lambda disabled, hidden: (disabled.discard if on else disabled.add)(name))
         with self._lock:
             if self._active is not None:  # the tray follows without asking every plugin again
@@ -1354,14 +1357,15 @@ class PlatformApp(Platform):
         switch (set_enabled) and the platform's stop let go at once, as before. 0.42.2: attached and let go as no one
         (asking.asker() is None in its attach and its detach), also when the status that settled it was read for its
         page (_drawing): the lifecycle is the platform's own act, never the page's ask."""
-        if not self._attaching:
+        if not self._attaching or deployment.hosted():
             return
         with self._settling, _asked_by(None):
             attached = self.plugin(p.name) is not None
             if active and not attached and getattr(p, "app", None) is None:
                 self.attach(p)
             elif not active and attached and not held and not self._busy(p.name):
-                self.detach(p.name)
+                with self.authorize_hook(_handler(), p, "detach"):
+                    self.detach(p.name)
 
     def _busy(self, name: str) -> bool:
         """Whether a job of the plugin runs, or a process it started is in this process's ledger and still runs (0.40.0).
@@ -1369,9 +1373,8 @@ class PlatformApp(Platform):
         while its process is alive and started when it started (never a reused id); else a plugin that ever started
         anything would never be let go."""
         with self._lock:
-            setup = self._setups.get(name)
-        if setup is not None and setup.running:
-            return True
+            if any(n == name and thread.is_alive() for n, _, thread, _ in self._workers):
+                return True
         try:
             return any(r.started is not None and proc_mod.pid_alive(r.pid) and proc_mod.started(r.pid) == r.started
                        for r in lifecycle.mine(name))
@@ -1415,7 +1418,7 @@ class PlatformApp(Platform):
         """Each plugin's state for a `plugin` need: "attached" while it is attached here, "cannot" for one not for this
         machine, else its state when last asked."""
         with self._lock:
-            states, judged = dict(self._states), dict(self._needs)
+            states, judged = ({}, {}) if deployment.hosted() else (dict(self._states), dict(self._needs))
         out = {}
         for p in self.known_plugins():
             name = str(getattr(p, "name", "") or "")
@@ -1429,10 +1432,15 @@ class PlatformApp(Platform):
         return out
 
     def _known(self, name: str):
-        p = next((k for k in self.known_plugins() if getattr(k, "name", "") == name), None)
+        p = next((k for k in self._all_plugins() if getattr(k, "name", "") == name), None)
         if p is None:
             raise LookupError(f"no plugin {name!r} is known to the platform")
         return p
+
+    def machine_facts(self, attributes=None, fresh=False, *, names=None):
+        if deployment.hosted():
+            return {}
+        return super().machine_facts(attributes, fresh, names=names)
 
     def _judged(self, p, read: dict | None = None, fresh: bool = False, own: str | None = None) -> dict:
         """A plugin's needs judged (needs.judge) against the facts in hand (`read`, else this machine's kept facts of
@@ -1447,19 +1455,20 @@ class PlatformApp(Platform):
             read = self.machine_facts(attributes, fresh=fresh, names=names)
         if own is None:
             with self._lock:
-                elsewhere = self._elsewhere.get(p.name, "")
+                elsewhere = "" if deployment.hosted() else self._elsewhere.get(p.name, "")
             own = "; ".join(w for w in (self._own_words(p), elsewhere) if w)
         answer = needs_mod.judge(rows, read, own=own, plugins=self.plugin_states() if "plugin" in kinds else None,
                                  internet=self.internet_rule(), offline=self.offline() if "internet" in kinds else None,
                                  declared=needs_mod.says(p))
-        with self._lock:
-            self._needs[p.name] = answer
+        if not deployment.hosted():
+            with self._lock:
+                self._needs[p.name] = answer
         return answer
 
     def _own_words(self, p) -> str:
         """Why it is not for this machine in its own words (needs.own_words: its not_for_here()), asked inside its
         emitter (0.43.0, the T43 verify's blocking 2)."""
-        with self._inside(p):
+        with self.authorize_hook(_handler(), p, "not_for_here"), self._inside(p):
             return needs_mod.own_words(p)
 
     def needs_of(self, plugin_or_name, fresh: bool = False) -> dict:
@@ -1487,11 +1496,16 @@ class PlatformApp(Platform):
         `held` and `switch` are true: the platform holds its plugins by their needs and takes the internet switch;
         `internet` says the rule, how the system judges it, whether it is kept in the signed-in person's store, and the
         setting that makes it send nothing."""
-        plugins = [self._known(only)] if only else self.known_plugins()
+        if only:
+            plugin = self._known(only)
+            with self.authorize_hook(_handler(), plugin, "status"):
+                plugins = [plugin]
+        else:
+            plugins = self.known_plugins()
         read = self._read_for(plugins, fresh=fresh)
         off = self.disabled()
         with self._lock:
-            states, whys = dict(self._states), dict(self._whys)
+            states, whys = ({}, {}) if deployment.hosted() else (dict(self._states), dict(self._whys))
         out = []
         for p in plugins:
             kind, section = self._kind_of(p)
@@ -1521,15 +1535,14 @@ class PlatformApp(Platform):
         platform at once, and kept as the preference pair INTERNET_PAIR in the store of the person signed in at
         `handler`'s browser when their login keeps settings (`kept`); with a login that keeps none it holds until the
         platform restarts. No file is written."""
+        deployment.check_setting("platform internet switch", rule)
         if rule not in INTERNET_RULES:
             raise Refused(HTTPStatus.BAD_REQUEST, f"rule is one of {', '.join(INTERNET_RULES)}")
         with self._lock:
             self._internet, self._internet_recalled = rule, True
-        kept = False
-        if keep_setting is not None:
-            where = keep_setting(self.user_login(handler), INTERNET_PAIR, rule, lambda value: None,
-                                 label="how the platform judges the internet for its plugins' needs")
-            kept = where == "your login's store"
+        where = keep_setting(self.user_login(handler), INTERNET_PAIR, rule, lambda value: None,
+                             label="how the platform judges the internet for its plugins' needs")
+        kept = where == "your login's store"
         with self._lock:
             self._internet_kept = kept
         self.log(f"platform: the internet {'taken as there' if rule == 'there' else 'as this system judges it'}"
@@ -1539,7 +1552,7 @@ class PlatformApp(Platform):
     def _recall_internet(self, handler, method: str, path: str) -> None:
         """The internet switch brought back from the signed-in person's store, once, when their page first asks GET
         /api/needs after a start (a page with nobody signed in brings back nothing: asked again by the next)."""
-        if method != "GET" or path != NEEDS_PATH or recall_setting is None or keeps_settings is None:
+        if deployment.hosted() or method != "GET" or path != NEEDS_PATH:
             return
         with self._lock:
             if self._internet_recalled:
@@ -1572,24 +1585,31 @@ class PlatformApp(Platform):
         """The machine plugins present, by name (asked at most once a minute unless `fresh`)."""
         now = time.monotonic()
         with self._lock:
-            cached = self._active
+            cached = None if deployment.hosted() else self._active
+        machines = self.machines()
         if cached is not None and not fresh and now - cached[0] < self.ACTIVE_SECONDS:
-            return list(cached[1])
+            return [n for n in cached[1] if n in machines and self._visible(machines[n], "status", "present")]
         names = []
-        off = self.disabled() | set(self._invalid) | set(self._unmet)
-        for name, m in self.machines().items():
-            if name in off or self._judged(m).get("met") is False:  # 0.40.0: its needs first, asked nothing while unmet
+        off = self.disabled()
+        if not deployment.hosted():
+            off.update(self._invalid, self._unmet)
+        for name, m in machines.items():
+            if name in off or not self._visible(m, "status", "present", "not_for_here"):
+                continue
+            if self._judged(m).get("met") is False:  # 0.40.0: its needs first, asked nothing while unmet
                 continue
             self.traffic.own(m, name)
             try:
-                with self.traffic.timed(self.NAME, name, "read", "present"), self._inside(m):
+                with self.authorize_hook(_handler(), m, "present"), self._inside(m), \
+                        self.traffic.timed(self.NAME, name, "read", "present"):
                     present = m.present()
                 if present:
                     names.append(name)
             except Exception:  # noqa: BLE001 - a plugin that cannot say is not active
                 continue
-        with self._lock:
-            self._active = (now, names)
+        if not deployment.hosted():
+            with self._lock:
+                self._active = (now, names)
         return names
 
     def items(self) -> tuple[TrayItem, ...]:
@@ -1607,9 +1627,9 @@ class PlatformApp(Platform):
         out = [icon(name) for name in shown if not group_of(machines[name])]
         off = self.disabled()
         for name, p in self.assistant_plugins().items():
-            if name in hidden or name in off:
+            if name in hidden or name in off or not self._visible(p):
                 continue
-            state = self._states.get(name)
+            state = None if deployment.hosted() else self._states.get(name)
             if state is None:  # not asked yet: its needs first (0.40.0), then whether its key and its plan serve
                 state = ("unmet" if self._judged(p).get("met") is False
                          else "active" if self.assistant_validity(p)[0] else "invalid")
@@ -1627,8 +1647,20 @@ class PlatformApp(Platform):
 
         return assistants()
 
+    def _settings_login(self):
+        if not deployment.hosted():
+            return self.login_for(self.NAME)
+        login = asking_login()
+        if not keeps_settings(login):
+            raise PermissionError("a personal vault is required")
+        return login
+
     def settings_now(self):
         """The app's settings (the assistants' keys and plans), read with the platform's login; kept SETTINGS_SECONDS."""
+        from liminal_libs.config import load_settings
+
+        if deployment.hosted():
+            return load_settings(login=self._settings_login())
         if self._settings_of is not None:
             return self._settings_of()
         now = time.monotonic()
@@ -1636,9 +1668,7 @@ class PlatformApp(Platform):
             cached = self._settings_cache
         if cached is not None and now - cached[0] < self.SETTINGS_SECONDS:
             return cached[1]
-        from liminal_libs.config import load_settings
-
-        settings = load_settings(login=self.login_for(self.NAME))
+        settings = load_settings(login=self._settings_login())
         with self._lock:
             self._settings_cache = (now, settings)
         return settings
@@ -1647,24 +1677,30 @@ class PlatformApp(Platform):
         """An assistant is valid with its key set and its plan offering API access; else why not."""
         try:
             settings = self.settings_now()
-            with self._inside(p):  # 0.43.0 (the T43 review's M1): what it logs, its own
+            with self.authorize_hook(_handler(), p, "served"), self._inside(p):
                 served = p.served(settings)
             if served:
                 return True, ""
-            with self._inside(p):
+            with self.authorize_hook(_handler(), p, "keys_set"), self._inside(p):
                 keys = p.keys_set(settings)
             if not keys:
                 names = [n for n in (getattr(p, "key_names", ()) or ()) if n.endswith("_API_KEY")] or list(getattr(p, "key_names", ()) or ())
                 return False, f"no key: {names[0] if names else 'its key'} is not set (its Settings, on its page, set it)"
-            with self._inside(p):
+            with self.authorize_hook(_handler(), p, "free_note"), self._inside(p):
                 note = p.free_note(settings)
             return False, note or "its plan has no API access"
+        except Refused:
+            raise
         except Exception as e:  # noqa: BLE001 - one that cannot say is not valid
             return False, f"cannot be read: {type(e).__name__}: {e}"
 
     def assistant_status(self, p) -> dict:
         """An AI assistant as the page shows it: who it is, enabled (the user's), valid (a key and a plan with API
         access) and why not; attached while both (its keys and plans are set on the charts app's Plugins view)."""
+        with self.authorize_hook(_handler(), p, "status"):
+            return self._assistant_status(p)
+
+    def _assistant_status(self, p):
         on = self.enabled(p.name)
         answer = self._judged(p)  # 0.40.0: its needs first, from the facts in hand; asked nothing while unmet
         self.traffic.own(p, p.name)
@@ -1676,11 +1712,12 @@ class PlatformApp(Platform):
         else:
             valid, why = None, ""
         state = needs_mod.state_of(on, answer, valid)
-        with self._lock:
-            self._states[p.name] = state
-            (self._unmet.add if state == "unmet" else self._unmet.discard)(p.name)
-            self._whys[p.name] = why if state in ("invalid", "unmet") else ""
-        self._settle(p, state == "active", held=state == "unmet" and bool(answer.get("held")))
+        if not deployment.hosted():
+            with self._lock:
+                self._states[p.name] = state
+                (self._unmet.add if state == "unmet" else self._unmet.discard)(p.name)
+                self._whys[p.name] = why if state in ("invalid", "unmet") else ""
+            self._settle(p, state == "active", held=state == "unmet" and bool(answer.get("held")))
         return {"name": p.name, "title": p.title, "about": p.about, "version": p.version, "vendor": str(getattr(p, "vendor", "") or ""),
                 "icon": getattr(p, "ICON", "") or "analysis",  # its maker's mark (0.10.1), else the chart
                 "model": str(getattr(p, "default_model", "") or ""), "enabled": on, "valid": valid, "why": why, "state": state,
@@ -1696,7 +1733,8 @@ class PlatformApp(Platform):
         if not keys:
             return []
         try:
-            have = set(self.login_for(self.NAME).variables([n for k in keys for n in k.names]))
+            with self.authorize_hook(_handler(), p, "settings"):
+                have = set(self._settings_login().variables([n for k in keys for n in k.names]))
         except Exception:  # noqa: BLE001 - a login that cannot say: none is said set
             have = set()
         return [{"variable": k.name, "label": k.label, "secret": bool(k.secret), "hint": k.hint or "",
@@ -1708,6 +1746,11 @@ class PlatformApp(Platform):
         p = self.machines().get(name) or self.assistant_plugins().get(name)
         if p is None:
             raise Refused(HTTPStatus.NOT_FOUND, f"no plugin named {name!r}")
+        with self.authorize_hook(_handler(), p, "settings"), self.authorize_hook(_handler(), p, "settings_changed"):
+            return self._save_settings(p, body)
+
+    def _save_settings(self, p, body):
+        name = p.name
         values, forget = body.get("values") or {}, body.get("forget") or []
         if not isinstance(values, dict) or not isinstance(forget, list):
             raise Refused(HTTPStatus.BAD_REQUEST, "values is {variable: value}, forget a list of variables")
@@ -1726,7 +1769,13 @@ class PlatformApp(Platform):
         changes += [(v, None) for v in forget]
         if not changes:
             raise Refused(HTTPStatus.BAD_REQUEST, "nothing to keep: every field was left empty (an empty field keeps its value)")
-        where, login = "", self.login_for(self.NAME)
+        # Only credentials are portable to a hosted vault. Reject other settings before
+        # the first write, including an unset that would select a host default.
+        credentials = {k.name for k in p.keys if k.secret is True}
+        for variable, value in changes:
+            if variable not in credentials:
+                deployment.check_setting(variable, value)
+        where, login = "", self._settings_login()
         for variable, value in changes:
             try:
                 where = login.save(variable, value)
@@ -1735,7 +1784,7 @@ class PlatformApp(Platform):
         with self._lock:
             self._settings_cache = None
         changed = getattr(p, "settings_changed", None)
-        if callable(changed):
+        if callable(changed) and not deployment.hosted():
             try:
                 with self.traffic.timed(self.NAME, name, "change", "its settings changed"), self._inside(p):
                     changed()
@@ -1749,7 +1798,7 @@ class PlatformApp(Platform):
 
     def assistants(self) -> list[dict]:
         """The AI assistants and their state."""
-        return [self.assistant_status(p) for p in self.assistant_plugins().values()]
+        return [self.assistant_status(p) for p in self.assistant_plugins().values() if self._visible(p)]
 
     def machines(self) -> dict:
         if self._machines is not None:
@@ -1764,6 +1813,20 @@ class PlatformApp(Platform):
             raise Refused(HTTPStatus.NOT_FOUND, f"no machine plugin named {name!r}")
         return m
 
+    def login_for(self, name):
+        # A plugin can outlive the request. Its held_login resolves the vault on each call.
+        return None if deployment.hosted() else super().login_for(name)
+
+    def attach(self, plugin):
+        with self.authorize_hook(_handler(), plugin, "attach"):
+            return super().attach(plugin)
+
+    def serve_databases(self, *args, **kwargs):
+        start_serving(None)
+        if deployment.hosted():
+            raise Refused(HTTPStatus.FORBIDDEN, "Host databases are disabled when hosted.")
+        return super().serve_databases(*args, **kwargs)
+
     def attach_plugins(self, plugins=None) -> list[str]:
         """Every platform plugin the registry loaded (the machines, the AI assistants; or `plugins`), attached
         here but those disabled and those another app holds; returns the names attached. 0.36.0: with the registry's,
@@ -1772,6 +1835,10 @@ class PlatformApp(Platform):
         (item 38: a plugin whose needs are unmet is never started). The Windows features the plugins' rows name are
         read first, in a thread of the reader's (the slow read, about 0.7 s): a plugin whose rows name one is attached
         once they are read, or after FEATURES_WAIT_S, its feature then unknown; the others meanwhile."""
+        if not self.once:
+            start_serving(None)
+        if deployment.hosted():
+            self.once = True
         self._attaching = True
         registry = plugins is None
         if plugins is None:
@@ -1780,11 +1847,14 @@ class PlatformApp(Platform):
             plugins = [*assistants().values(), *machines().values()]
         off, out = self.disabled(), []
         mine = [p for p in plugins
-                if p.SYSTEM == "platform" and p.name not in off and (p.app is None or p.app is self)]
+                if p.SYSTEM == "platform" and p.name not in off and (p.app is None or p.app is self)
+                and self._visible(p, "attach", "not_for_here")]
         rows = {p.name: needs_mod.declared(p) for p in mine}
         features = facts_mod.wanted([r for rs in rows.values() for r in rs])[1].get("windows.feature") or []
-        reader = facts_mod.reader()
+        if deployment.hosted():
+            features = []
         if features:
+            reader = facts_mod.reader()
             reader.begin_features(features)
         waits = [p for p in mine if features and any(str(r.get("attribute", "")).rpartition(":")[2] == "windows.feature"
                                                       for r in rows[p.name])]
@@ -1801,24 +1871,49 @@ class PlatformApp(Platform):
             reader.features_ready(facts_mod.FEATURES_WAIT_S)
             for p in waits:
                 take(p)
-        if registry:
+        if registry and not deployment.hosted():
             out += [name for name in self.attach_kinds() if name not in out]
         return out
 
     def instances(self) -> list[dict]:
         """The Docker instances there are (liminal_libs.docker.instances), each enabled plugin's whose needs are not
         unmet asked inside its emitter (0.43.0, the T43 verify's blocking 2: _Within)."""
+        if deployment.hosted():
+            return []
         off = self.disabled()
-        mine = [m for n, m in self.machines().items() if n not in off and self._judged(m).get("met") is not False]
-        return [i.describe() for i in docker_mod.instances(machines=[_Within(m, self._inside) for m in mine])]
+        mine = [m for n, m in self.machines().items()
+                if n not in off and self._visible(m, "status", "instances", "not_for_here")
+                and self._judged(m).get("met") is not False]
+        return [i.describe() for i in docker_mod.instances(machines=[_Within(m, self) for m in mine])]
+
+    def login_pairs(self):
+        return pairs_wanted(p for p in self._plugins.values() if self._visible(p, "status", "settings"))
+
+    def plugins(self):
+        out = {}
+        for name, p in self._plugins.items():
+            if self._visible(p, "status", "interface"):
+                with self.authorize_hook(_handler(), p, "interface"):
+                    out[name] = p.interface()
+        return out
+
+    def interface(self):
+        return {**super().interface(), "plugins": sorted(self.plugins())}
+
+    def _machine_statuses(self):
+        return {n: self.machine_status(m) for n, m in self.machines().items() if self._visible(m)}
 
     def status(self) -> dict:
-        machines = {n: self.machine_status(m) for n, m in self.machines().items()}
-        with self._lock:  # the presence just read is the freshest: the tray follows it
-            self._active = (time.monotonic(), [n for n, m in machines.items() if m["state"] == "active"])
-        return {"app": self.describe(), "machine": facts(), "docker": docker_mod.Docker(env={}).describe(),
-                "machines": machines, "active": self.active(), "disabled": sorted(self.disabled()), "assistants": self.assistants(),
-                "instances": self.instances(), "plugins": self.plugins()}
+        machines = self._machine_statuses()
+        if not deployment.hosted():
+            with self._lock:
+                self._active = (time.monotonic(), [n for n, m in machines.items() if m["state"] == "active"])
+        assistants = self.assistants()
+        visible = set(machines) | {a["name"] for a in assistants}
+        return {"app": self.describe(), "machine": {} if deployment.hosted() else facts(),
+                "docker": {} if deployment.hosted() else docker_mod.Docker(env={}).describe(),
+                "machines": machines, "active": self.active(), "disabled": sorted(self.disabled() & visible),
+                "assistants": assistants, "instances": self.instances(), "plugins": self.plugins()}
 
     def overview(self) -> dict:
         """What the page draws at once (0.21.0; the user, 2026-11-11: "when starting platform there is a long pause before
@@ -1830,10 +1925,12 @@ class PlatformApp(Platform):
         api/status) asks them one after another and answers once the slowest has."""
         off, hidden = self.disabled(), self.hidden()
         with self._lock:
-            states = dict(self._states)
+            states = {} if deployment.hosted() else dict(self._states)
         # 0.40.0: each one's needs, judged from the facts in hand and its not_for_here() (it asks nothing): one not met
         # leaves the list at once, before its status comes (the needs plan's M20)
-        read = self._read_for([*self.machines().values(), *self.assistant_plugins().values()])
+        machines = {n: m for n, m in self.machines().items() if self._visible(m)}
+        assistants = {n: p for n, p in self.assistant_plugins().items() if self._visible(p)}
+        read = self._read_for([*machines.values(), *assistants.values()])
 
         def row(name: str, p, kind: str, icon: str) -> dict:
             machine = kind == "machine"  # an assistant's section is its kind, and it names no group under AI (0.31.0)
@@ -1845,25 +1942,75 @@ class PlatformApp(Platform):
                     "state": state,
                     "needs": answer}
 
-        return {"app": self.describe(), "machine": facts(), "disabled": sorted(off),
-                "plugins": [*(row(n, m, "machine", "chip") for n, m in self.machines().items()),
-                            *(row(n, p, "assistant", "analysis") for n, p in self.assistant_plugins().items())]}
+        return {"app": self.describe(), "machine": {} if deployment.hosted() else facts(),
+                "disabled": sorted(off.intersection(machines.keys() | assistants.keys())),
+                "plugins": [*(row(n, m, "machine", "chip") for n, m in machines.items()),
+                            *(row(n, p, "assistant", "analysis") for n, p in assistants.items())]}
+
+    def instances_asked(self, body):
+        """Check before the section can attach a plugin, open an instance or store a change."""
+        from liminal_libs.sources import registry
+
+        deployment.check_setting("database instance", body.get("where"))
+        name = db_section.text_of(body, "plugin")
+        plugin = registry.databases().get(name)
+        if plugin is None:
+            raise Refused(HTTPStatus.NOT_FOUND, f"no database plugin {name[:40]!r} here")
+        action = db_section.text_of(body, "action")
+        hook = {"new": "new_database", "connect": "connect_to", "port": "set_port",
+                "credentials": "set_credentials"}.get(action, action)
+        with contextlib.ExitStack() as guards:
+            for operation in dict.fromkeys(("instances", action, hook)):
+                guards.enter_context(self.authorize_hook(_handler(), plugin, operation))
+            return super().instances_asked(body)  # retains confirmations and scrubbing
+
+    def database_plugins(self):
+        from liminal_libs.sources import registry
+
+        if deployment.hosted():
+            return {}
+        held = {}
+        for name, plugin in registry.databases().items():
+            if not self._visible(plugin, "status", "instances", "attach"):
+                continue
+            if plugin.app is None:
+                self.attach(plugin)
+            if plugin.app is self:
+                held[name] = plugin
+        return held
 
     def databases_overview(self) -> dict:
         """The Databases section as its page draws it (0.36.0): the library's overview (GET /api/databases/plugins:
         every database plugin with its instances, `writer` true here), each plugin's row with its kind and section, the
         plugin API it is written for, the hooks it answers and what it shares with the platform (its Internal API tab,
         as every plugin's: internal_card); its External API is the library's (apis, apiFacts)."""
-        out = super().databases_overview()
-        held = self.database_plugins()
-        for row in out.get("plugins") or ():
+        if deployment.hosted():
+            return {"plugins": [], "writer": False, "errors": [], "suites": []}
+        # The library's overview eagerly attaches and reads the entire registry. Select
+        # permitted plugins first and keep its row format, including built-in figures.
+        folder = db_section.folder_of(self)
+        listing = db_section._figures(self)
+        rows = []
+        for name, plugin in self.database_plugins().items():
+            with self.authorize_hook(_handler(), plugin, "status"), self._inside(plugin):
+                try:
+                    row = plugin.status(folder)
+                except Exception as e:
+                    row = {"name": name, "title": plugin.title or name, "about": plugin.about,
+                           "engine": plugin.ENGINE, "instances": [], "error": f"{type(e).__name__}: {e}"}
             row.update({"kind": "database", "section": DATABASES_SECTION, "pluginApi": str(row.get("api") or "")})
             row.setdefault("icon", "database")
-            p = held.get(row.get("name"))
-            if p is not None and "error" not in row:
-                row["hooks"] = self.hooks(p)
-                row.update(self.internal_card(p, row))
-        return out
+            if "error" not in row:
+                row.update(self.api_card(plugin))
+                for instance in row["instances"]:
+                    if instance.get("builtin"):
+                        figures = db_section._own_figures(plugin, listing)
+                        instance.update({k: v for k, v in figures.items() if v is not None})
+                row["hooks"] = self.hooks(plugin)
+                row.update(self.internal_card(plugin, row))
+            rows.append(row)
+        return {"plugins": rows, "me": db_section.claims.instance(), "suites": db_section.suites(self),
+                "dataFolder": str(folder), "errors": db_section.load_errors(), "writer": self.is_platform}
 
     def _tray_follows(self, name: str, active: bool) -> None:
         """The tray's active plugins kept in step with one plugin's state just read (0.21.0): the page asks each plugin on
@@ -1879,7 +2026,7 @@ class PlatformApp(Platform):
     def _status_of(self, m) -> dict:
         """A machine plugin's own status, the platform's login lent, attached or not (its settings read through it)."""
         self.traffic.own(m, m.name)
-        if getattr(m, "login", None) is None:
+        if not deployment.hosted() and getattr(m, "login", None) is None:
             m.login = self.login_for(m.name)
         try:
             with self.traffic.timed(self.NAME, m.name, "read", "status"), self._inside(m):
@@ -1896,11 +2043,15 @@ class PlatformApp(Platform):
         False` in it one more need of the machine. Its state is needs.state_of's (disabled, unmet, invalid, active);
         unmet, it is `valid` False with its needs' why, and of the machine `status.applies` False, so a page from before
         draws it as it did."""
+        with self.authorize_hook(_handler(), m, "status"):
+            return self._machine_status(m)
+
+    def _machine_status(self, m):
         on = self.enabled(m.name)
         answer = self._judged(m)
         unmet = answer.get("met") is False
         with self._lock:
-            held_words = self._elsewhere.get(m.name, "")
+            held_words = "" if deployment.hosted() else self._elsewhere.get(m.name, "")
         asked = False  # whether its own status was asked: only then can it change what its status said before
         if not on:  # asked nothing
             status = {"present": None, "summary": "disabled: the platform asks it nothing"}
@@ -1917,11 +2068,14 @@ class PlatformApp(Platform):
             elsewhere = ""
             if status.get("applies") is False and not self._own_words(m):
                 elsewhere = str(status.get("why") or status.get("problem") or status.get("summary") or "not for this machine")
-        with self._lock:
-            changed = self._elsewhere.get(m.name, "") != elsewhere
-            (self._elsewhere.__setitem__(m.name, elsewhere) if elsewhere else self._elsewhere.pop(m.name, None))
-        if changed:
-            answer = self._judged(m)
+        if elsewhere != held_words:
+            if not deployment.hosted():
+                with self._lock:
+                    if elsewhere:
+                        self._elsewhere[m.name] = elsewhere
+                    else:
+                        self._elsewhere.pop(m.name, None)
+            answer = self._judged(m, own=elsewhere or self._own_words(m))
             unmet = answer.get("met") is False
         valid, why = None, ""
         if on and unmet:
@@ -1932,16 +2086,16 @@ class PlatformApp(Platform):
         state = needs_mod.state_of(on, answer, valid)
         if state == "unmet" and answer.get("sort") == "machine":
             status = {**status, "applies": False}
-        with self._lock:
-            (self._invalid.add if state == "invalid" else self._invalid.discard)(m.name)
-            (self._unmet.add if state == "unmet" else self._unmet.discard)(m.name)
-            self._states[m.name] = state
-            self._whys[m.name] = (why if state in ("invalid", "unmet")
-                                  else ("turned off on its page or in the tray" if not on else ""))
-        self._tray_follows(m.name, state == "active")
-        self._settle(m, state == "active", held=state == "unmet" and bool(answer.get("held")))
-        with self._lock:
-            setup = self._setups.get(m.name)
+        if not deployment.hosted():
+            with self._lock:
+                (self._invalid.add if state == "invalid" else self._invalid.discard)(m.name)
+                (self._unmet.add if state == "unmet" else self._unmet.discard)(m.name)
+                self._states[m.name] = state
+                self._whys[m.name] = (why if state in ("invalid", "unmet")
+                                      else ("turned off on its page or in the tray" if not on else ""))
+            self._tray_follows(m.name, state == "active")
+            self._settle(m, state == "active", held=state == "unmet" and bool(answer.get("held")))
+        setup, opened = self._personal_status(m)
         asks = self.asks(m) if state == "active" else []
         status, opens = on_open(status, asks, _asker() == PAGE)  # 0.42.2: the hook its page asks once as it opens
         return {"name": m.name, "title": m.title, "about": m.about, "version": m.version, "status": status,
@@ -1950,12 +2104,29 @@ class PlatformApp(Platform):
                 "enabled": on, "valid": valid, "why": why, "state": state,
                 "hidden": m.name in self.hidden(), "steps": list(getattr(m, "STEPS", ()) or ()), "asks": asks,
                 "onOpen": opens, "tabs": tabs_of(m), "hooks": self.hooks(m),
-                # 0.42.2: its job's lines and answer for its page alone (the read's asker: _drawing), as GET .../job
-                # gives them; anyone else reads that it runs, or how it ended
-                "setup": setup.describe(last=200, whole=_asker() == PAGE) if setup else None,
-                "terminal": {"open": self.terminal_of(m.name) is not None}, "settings": self.settings_of(m),
+                "setup": setup, "terminal": {"open": opened}, "settings": self.settings_of(m),
                 "needs": answer, **self.api_card(m, on and state != "unmet"),
                 **self.internal_card(m, status if on and state != "unmet" else None)}
+
+    def _personal_status(self, m):
+        """The page marker alone proves neither ownership nor admin rights."""
+        if _asker() != PAGE or not hasattr(_REQUEST, "handler"):
+            return None, False
+        try:
+            work = self._work(_handler())
+        except (PermissionError, Refused):
+            return None, False
+        setup, opened = None, False
+        with contextlib.suppress(Refused, PermissionError):
+            job = work.job(m.name)
+            if job is not None:
+                with self._job_access(m, job):
+                    setup = job.describe(last=200)
+        if "terminal" in self.hooks(m):
+            with contextlib.suppress(Refused, PermissionError, KeyError):
+                with self._program(_handler(), m, "terminal"):
+                    opened = work.read(m.name, sys.maxsize)["alive"]
+        return setup, opened
 
     def api_card(self, p, live: bool = True) -> dict:
         """What a plugin attaches to (0.20.0, plugin API 2.2: liminal-libs sources/apis.py; the user, 2026-11-11: "each
@@ -1970,8 +2141,8 @@ class PlatformApp(Platform):
         except Exception:  # noqa: BLE001 - a declaration that cannot be read: the page says it declares none
             declared = []
         learned = {}
-        if declared and live:
-            with self._inside(p):  # (0.43.0, the T43 verify's blocking 2: its api_facts in its emitter; 0.43.1,
+        if declared and live and self._visible(p, "api_facts"):
+            with self.authorize_hook(_handler(), p, "api_facts"), self._inside(p):  # (0.43.0, the T43 verify's blocking 2: its api_facts in its emitter; 0.43.1,
                 learned = apis_mod.facts_of(p)  # the T43 verify3's not blocking 4: this platform's records' app named)
         return {"pluginApi": str(getattr(p, "api", "") or ""), "apis": declared, "apiFacts": learned}
 
@@ -2031,7 +2202,7 @@ class PlatformApp(Platform):
         for one whose needs this machine does not meet."""
         key = str(name or "")
         with self._lock:
-            state, why = self._states.get(key), self._whys.get(key, "")
+            state, why = (None, "") if deployment.hosted() else (self._states.get(key), self._whys.get(key, ""))
         known = key in self.machines()
         if state is None:
             state = ("disabled" if not self.enabled(key) else "unknown") if known else "not installed"
@@ -2039,6 +2210,9 @@ class PlatformApp(Platform):
         return {"name": key, "state": state, "why": why, "page": f"#{key}" if known else ""}
 
     def known_plugins(self) -> list:
+        return [p for p in self._all_plugins() if self._visible(p)]
+
+    def _all_plugins(self) -> list:
         """Every plugin of the platform, attached or not (what a plugin asks of another, and who asks a plugin, are
         said from them): the machine plugins, then the AI assistants; then (0.36.0) the database plugins attached here
         (the registry is not asked for them here: they are attached as the platform attaches its plugins)."""
@@ -2130,7 +2304,7 @@ class PlatformApp(Platform):
                 self._asking -= 1
                 self._asked.notify_all()
 
-    def ask(self, name: str, hook: str, args: list):
+    def ask(self, name: str, hook: str, args: list = ()):
         """One of a machine plugin's hooks by name (asks), its answer as JSON (a rule, a startup: described). Its refusal
         (400) or failure (502) is a HookRefused: the plugin's own words, and the argument accepting a refusal that names
         one. Noted in who talks to whom as asked by whoever calls (0.31.0, as the frame's own ask notes it): a plugin
@@ -2148,13 +2322,10 @@ class PlatformApp(Platform):
         caller = who or self.NAME
         m = self.machine(name)
         self._refuse_disabled(name)
-        self._refuse_unmet(m)  # 0.40.0: nothing new while its needs are unmet (409)
         plugin = who if who and who != self.NAME else None  # a plugin asking another through the platform
         named = None if plugin == PAGE else plugin
         with _asked_by(named) if plugin else contextlib.nullcontext():
-            # the asker just named, or the one the platform's code was handed; with an older library a plugin alone
-            # is checked here (the page's routes checked their own: _from_page)
-            words = refusal(m, hook, _asker()) if asking_mod is not None else refusal(m, hook, named) if plugin else ""
+            words = refusal(m, hook, _asker())
             if words:
                 self.traffic.record(caller, name, "ask", f"{hook}: refused", 0.0, False)
                 raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
@@ -2173,20 +2344,22 @@ class PlatformApp(Platform):
             if hook not in askable and not for_plugins:
                 raise Refused(HTTPStatus.BAD_REQUEST, f"{name} is not asked {hook!r} here: "
                                                       f"{', '.join(askable) or 'nothing'}")
-            reads = self.reads_of(m)
-            with self._under_way():
-                if hook not in reads:  # its name and how many arguments, never their values: a key in a form (0.20.1)
-                    many = f" ({len(args)} argument{'' if len(args) == 1 else 's'})" if args else ""
-                    self.log(f"platform: {name} asked {hook}{many}")
-                try:
-                    with self.traffic.timed(caller, name, "read" if hook in reads else "ask", hook), \
-                            self._inside(m), _not_admin():  # 0.43.0 (T43): what it logs (its children too), its own;
-                        answer = m.ask(hook, *args)  # (the review's m2: nothing it asks has the admin's right)
-                except (TypeError, ValueError, LookupError) as e:
-                    raise HookRefused(HTTPStatus.BAD_REQUEST, f"{type(e).__name__}: {e}", str(e),
-                                      _accepting(e)) from None
-                except Exception as e:  # noqa: BLE001 - the plugin's own words
-                    raise HookRefused(HTTPStatus.BAD_GATEWAY, f"{type(e).__name__}: {e}", str(e)) from None
+            with self.authorize_hook(_handler(), m, hook):
+                self._refuse_unmet(m)
+                reads = self.reads_of(m)
+                with self._under_way():
+                    if hook not in reads:  # its name and how many arguments, never their values: a key in a form (0.20.1)
+                        many = f" ({len(args)} argument{'' if len(args) == 1 else 's'})" if args else ""
+                        self.log(f"platform: {name} asked {hook}{many}")
+                    try:
+                        with self.traffic.timed(caller, name, "read" if hook in reads else "ask", hook), \
+                                self._inside(m), _not_admin():  # 0.43.0 (T43): what it logs (its children too), its own;
+                            answer = m.ask(hook, *args)  # (the review's m2: nothing it asks has the admin's right)
+                    except (TypeError, ValueError, LookupError) as e:
+                        raise HookRefused(HTTPStatus.BAD_REQUEST, f"{type(e).__name__}: {e}", str(e),
+                                          _accepting(e)) from None
+                    except Exception as e:  # noqa: BLE001 - the plugin's own words
+                        raise HookRefused(HTTPStatus.BAD_GATEWAY, f"{type(e).__name__}: {e}", str(e)) from None
         return _json_of(answer)
 
     @contextlib.contextmanager
@@ -2209,17 +2382,18 @@ class PlatformApp(Platform):
         own page's read (a tab, its status asked by name) from any program's, as it does its status drawn by GET
         (_drawing). The login is shown every ask once, to say so; a refusal for a person not shown ends with why no
         one is (_not_shown)."""
-        words = refusal(m, hook, PAGE)
-        if words:
-            raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
-        shown = self._present(handler)
-        if not shown and person_alone(m, hook):
-            self._stopped_shows_no_one()
-            title = str(getattr(m, "title", "") or m.name)
-            words = f"{title}'s {hook} is asked only from its page, and {self._not_shown()}"
-            raise HookRefused(HTTPStatus.UNAUTHORIZED, words, words)
-        with _asked_by(PAGE if shown else None):
-            yield
+        with self.authorize_hook(handler, m, hook):
+            words = refusal(m, hook, PAGE)
+            if words:
+                raise HookRefused(HTTPStatus.FORBIDDEN, words, words)
+            shown = self._present(handler)
+            if not shown and person_alone(m, hook):
+                self._stopped_shows_no_one()
+                title = str(getattr(m, "title", "") or m.name)
+                words = f"{title}'s {hook} is asked only from its page, and {self._not_shown()}"
+                raise HookRefused(HTTPStatus.UNAUTHORIZED, words, words)
+            with _asked_by(PAGE if shown else None):
+                yield
 
     def _at_the_page(self, handler, what: str) -> None:
         """One of the page's own routes that changes something, and a login terminal's four (0.39.1): a plugin's
@@ -2272,7 +2446,7 @@ class PlatformApp(Platform):
             if not callable(check) or not callable(person):
                 return False
             session = getattr(person(handler), "session", None)
-            return session is not None and check(session) is True
+            return session is not None and getattr(session, "remote", None) is None and check(session) is True
         except Exception:  # noqa: BLE001 - a login that cannot say: no admin
             return False
 
@@ -2359,48 +2533,56 @@ class PlatformApp(Platform):
         plugin's app_stopping ends it. Nothing is logged per request: the plugin notes its own."""
         m = self.machine(name)
         hook = rpc_hook(m)
-        if not hook or hook not in self.hooks(m):
-            raise Refused(HTTPStatus.NOT_FOUND, f"{name} takes no requests here: it names none of its hooks for them "
-                                                "(RPC_HOOK)")
-        self._refuse_disabled(name)
-        self._refuse_unmet(m)
-        with self._lock:
-            self._refuse_stopping()
-        heard, gone, title = rpc_headers(handler), gone_of(handler), str(getattr(m, "title", "") or name)
-        if body is not None:  # strict JSON, as the answer is sent: none of NaN or Infinity reaches the plugin
+        with self.authorize_hook(handler, m, hook or "rpc"):
+            if not hook or hook not in self.hooks(m):
+                raise Refused(HTTPStatus.NOT_FOUND, f"{name} takes no requests here: it names none of its hooks for them "
+                                                    "(RPC_HOOK)")
+            self._refuse_disabled(name)
+            self._refuse_unmet(m)
+            with self._lock:
+                self._refuse_stopping()
+            heard, gone, title = rpc_headers(handler), gone_of(handler), str(getattr(m, "title", "") or name)
+            if body is not None:  # strict JSON, as the answer is sent: none of NaN or Infinity reaches the plugin
+                try:
+                    json.dumps(body, allow_nan=False)
+                except (TypeError, ValueError, RecursionError):
+                    raise Refused(HTTPStatus.BAD_REQUEST, "the body is not JSON: NaN and Infinity are not JSON numbers") \
+                        from None
+            self.traffic.own(m, name)
             try:
-                json.dumps(body, allow_nan=False)
-            except (TypeError, ValueError, RecursionError):
-                raise Refused(HTTPStatus.BAD_REQUEST, "the body is not JSON: NaN and Infinity are not JSON numbers") \
-                    from None
-        self.traffic.own(m, name)
-        try:
-            with _asked_by(None), self._inside(m):  # (0.43.0, the T43 review's M1: an agent's request, its own)
-                answer = m.ask(hook, method, heard, body, gone)
-        except Exception as e:  # noqa: BLE001 - said in words, its own kept out
-            raise Refused(HTTPStatus.BAD_GATEWAY, f"{title} could not answer: its {hook} failed "
-                                                  f"({type(e).__name__})") from None
-        return rpc_answer(answer, title, hook)
+                with _asked_by(None), self._inside(m):  # (0.43.0, the T43 review's M1: an agent's request, its own)
+                    answer = m.ask(hook, method, heard, body, gone)
+            except Exception as e:  # noqa: BLE001 - said in words, its own kept out
+                raise Refused(HTTPStatus.BAD_GATEWAY, f"{title} could not answer: its {hook} failed "
+                                                      f"({type(e).__name__})") from None
+            return rpc_answer(answer, title, hook)
 
     def check(self, name: str) -> dict:
         """A plugin's check of this PC for what it installs (the user: \"each plugin should have a scheme for checking the
         environment to see if it supports installing the operating system it has in its name\")."""
         m = self.machine(name)
-        self._refuse_disabled(name)
-        self._refuse_unmet(m)
-        if "check" not in self.hooks(m):
-            raise Refused(HTTPStatus.BAD_REQUEST, f"{name} checks nothing")
-        try:
-            with self.traffic.timed(self.NAME, name, "read", "check"), self._inside(m):
-                return m.check()
-        except Exception as e:  # noqa: BLE001 - the plugin's words
-            raise Refused(HTTPStatus.BAD_GATEWAY, f"{type(e).__name__}: {e}") from None
+        with self.authorize_hook(_handler(), m, "check"):
+            self._refuse_disabled(name)
+            self._refuse_unmet(m)
+            if "check" not in self.hooks(m):
+                raise Refused(HTTPStatus.BAD_REQUEST, f"{name} checks nothing")
+            try:
+                with self.traffic.timed(self.NAME, name, "read", "check"), self._inside(m):
+                    return m.check()
+            except Exception as e:  # noqa: BLE001 - the plugin's words
+                raise Refused(HTTPStatus.BAD_GATEWAY, f"{type(e).__name__}: {e}") from None
 
     def start_setup(self, name: str, steps=None, action: str = "setup") -> Setup:
         """A plugin's setup (or its packages' update) started in a thread. A plugin that checks this PC is installed only
         once the check passes (\"if the criteria are met according to the O/S, then the install method should be not
         locked out\"); the steps that prepare this PC (WSL itself) are never locked; an update needs it installed."""
         m = self.machine(name)
+        hook = "update_packages" if action == "update" else "setup"
+        with self._program(_handler(), m, hook):
+            return self._start_setup(m, steps, action)
+
+    def _start_setup(self, m, steps, action):
+        name = m.name
         self._refuse_disabled(name)
         self._refuse_unmet(m)
         hooks = self.hooks(m)
@@ -2414,19 +2596,25 @@ class PlatformApp(Platform):
             c = self.check(name)
             if not (c.get("ready") or c.get("installed")):
                 raise Refused(HTTPStatus.CONFLICT, f"the install is locked: {c.get('why') or 'this PC does not meet what it needs'}")
+        setup = Setup(m, steps, action, self.traffic, self.NAME, log=self.log, emitter=self._emitter(m))
+        self._start_job(setup)
+        self.log(f"platform: {'updating the packages of' if action == 'update' else 'setting up'} {name}")
+        self.traffic.record(self.NAME, name, "change", f"{action} started")
+        return setup
+
+    def _start_job(self, job):
+        name = job.machine.name
+        work = self._work(_handler())
         with self._lock:
             self._refuse_stopping()
-            current = self._setups.get(name)
+            current = work.job(name)
             if current is not None and current.running:
                 raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
-            setup = Setup(m, steps, action, self.traffic, self.NAME, log=self.log, emitter=self._emitter(m))
-            self._setups[name] = setup
-            self.traffic.own(m, name)
-            setup.thread.start()  # running before the lock goes: a second ask sees it busy (0.19.0)
-        self.log(f"platform: {'updating the packages of' if action == 'update' else 'setting up'} {name}"
-                 + (f" ({', '.join(setup.steps)})" if setup.steps else ""))
-        self.traffic.record(self.NAME, name, "change", f"{action} started" + (f": {', '.join(setup.steps)}" if setup.steps else ""))
-        return setup
+            self.traffic.own(job.machine, name)
+            rollback = work.start_job(name, job)
+            self._workers = {entry for entry in self._workers if entry[2].is_alive()}
+            self._workers.add((name, job.action, job.thread, job.cancels))
+            return work, rollback
 
     def start_hook_job(self, name: str, hook: str, args: list) -> Setup:
         """One of a plugin's hooks asked as a job (0.19.0; the Docker plugin's pull: a large image takes minutes): only one
@@ -2438,36 +2626,26 @@ class PlatformApp(Platform):
         with that argument true; that job is forgotten (the one before it kept). It is waited for JOB_REFUSAL_S at most:
         a hook that prints its first line or ends sooner is not waited for longer."""
         m = self.machine(name)
-        self._refuse_disabled(name)
-        self._refuse_unmet(m)
-        if hook not in self.asks(m) or hook not in tuple(getattr(m, "JOB_HOOKS", ()) or ()) or hook in log_hooks(m):
-            raise Refused(HTTPStatus.BAD_REQUEST, f"{name} runs no {hook!r} as a job")
-        if not isinstance(args, list) or len(args) > 16:
-            raise Refused(HTTPStatus.BAD_REQUEST, "args is a list of the hook's arguments")
-        with self._lock:
-            self._refuse_stopping()
-            current = self._setups.get(name)
-            if current is not None and current.running:
-                raise Refused(HTTPStatus.CONFLICT, f"{name} is busy already ({current.action})")
+        with self.authorize_hook(_handler(), m, hook):
+            self._refuse_disabled(name)
+            self._refuse_unmet(m)
+            if hook not in self.asks(m) or hook not in tuple(getattr(m, "JOB_HOOKS", ()) or ()) or hook in log_hooks(m):
+                raise Refused(HTTPStatus.BAD_REQUEST, f"{name} runs no {hook!r} as a job")
+            if not isinstance(args, list) or len(args) > 16:
+                raise Refused(HTTPStatus.BAD_REQUEST, "args is a list of the hook's arguments")
             job = Setup(m, None, hook, self.traffic, self.NAME, call=lambda log: m.ask(hook, *args, log=log),
                         log=self.log, emitter=self._emitter(m))
-            self._setups[name] = job
-            self.traffic.own(m, name)
-            job.thread.start()  # running before the lock goes: a second ask sees it busy
-        # its name and how many arguments, never their values (0.20.1, as an ask's)
-        self.log(f"platform: {name} asked {hook} as a job" + (f" ({len(args)} argument{'' if len(args) == 1 else 's'})" if args else ""))
-        self.traffic.record(self.NAME, name, "change", f"{hook} started")
-        job.output.wait(0, JOB_REFUSAL_S)  # its first line, or its end
-        if job.refused is not None:
-            job.thread.join(JOB_REFUSAL_S)  # it has ended: a second ask, accepted, does not find it busy
-            with self._lock:
-                if self._setups.get(name) is job:
-                    if current is None:
-                        del self._setups[name]
-                    else:
-                        self._setups[name] = current
-            raise job.refused
-        return job
+            work, rollback = self._start_job(job)
+            # its name and how many arguments, never their values (0.20.1, as an ask's)
+            self.log(f"platform: {name} asked {hook} as a job" + (f" ({len(args)} argument{'' if len(args) == 1 else 's'})" if args else ""))
+            self.traffic.record(self.NAME, name, "change", f"{hook} started")
+            if work.job(name, since=0, wait=JOB_REFUSAL_S) is not job:
+                raise Refused(HTTPStatus.NOT_FOUND, f"job for {name} has ended")
+            if job.refused is not None:
+                job.thread.join(JOB_REFUSAL_S)  # it has ended: a second ask, accepted, does not find it busy
+                rollback()
+                raise job.refused
+            return job
 
     def cancel_job(self, name: str, started_at: float | None = None) -> dict:
         """A plugin's job under way asked to stop (0.31.0; a model's download runs for a long time, and until now a job
@@ -2477,21 +2655,29 @@ class PlatformApp(Platform):
         answer is the job as it is now (`cancelling`; `cancelled` once it has ended). `started_at`: the job meant, by
         its `startedAt` as the page was told it (none: the one under way). Refused: no job running (409); the job meant
         has ended and another runs (409: a Cancel from a page not told yet never stops the next job); a setup, a
-        packages' update or a hook that runs to its end (400); a liminal-libs before 1.62.0, whose output takes no
-        cancel (400); its work ending as it was asked (409: it is said as it ended). The plugin itself is asked
+        packages' update or a hook that runs to its end (400); its work ending as it was asked (409).
+        A missing job is a 404. The plugin itself is asked
         nothing, so a job of one disabled meanwhile can still be stopped."""
-        self.machine(name)
-        with self._lock:
-            job = self._setups.get(name)
-        if job is None or not job.running:
+        m = self.machine(name)
+        job = self._work(_handler()).job(name)
+        if job is None:
+            raise Refused(HTTPStatus.NOT_FOUND, f"no job for {name}")
+        with self._job_access(m, job):
+            return self._cancel(name, job, started_at)
+
+    def _job_access(self, m, job):
+        if job.hooked:
+            return self.authorize_hook(_handler(), m, job.action)
+        return self._program(_handler(), m, "update_packages" if job.action == "update" else "setup")
+
+    def _cancel(self, name, job, started_at):
+        if not job.running:
             raise Refused(HTTPStatus.CONFLICT, f"{name} runs no job now")
         if started_at is not None and started_at != job.started:
             raise Refused(HTTPStatus.CONFLICT,
                           f"the job asked to stop has ended: {name} runs another now ({job.action})")
         if not job.hooked or job.action not in cancel_hooks(job.machine):
             raise Refused(HTTPStatus.BAD_REQUEST, f"{name}'s {job.action} cannot be cancelled: it runs to its end")
-        if not callable(getattr(job.output, "cancel", None)):
-            raise Refused(HTTPStatus.BAD_REQUEST, "this liminal-libs cannot cancel a job (1.62.0 can)")
         if not job.cancel():
             raise Refused(HTTPStatus.CONFLICT, f"{name}'s {job.action} has ended: there is nothing left to cancel")
         self.log(f"platform: {name} asked to cancel {job.action}")
@@ -2499,19 +2685,8 @@ class PlatformApp(Platform):
         return job.describe()
 
     # -- login terminals (the user: "the plugin also allows for a user to login through a terminal in to the environment")
-    def terminal_of(self, name: str) -> Terminal | None:
-        with self._lock:
-            return self._terminals.get(name)
-
     def _close_idle(self) -> None:
-        """Terminals no page has read for TERMINAL_IDLE_S, or that ended, closed."""
-        now = self._clock()
-        with self._lock:
-            gone = [(n, t) for n, t in self._terminals.items() if not t.alive or now - t.seen > TERMINAL_IDLE_S]
-            for n, _ in gone:
-                del self._terminals[n]
-        for _, t in gone:
-            t.close()
+        self.work.close_idle(self._clock(), TERMINAL_IDLE_S)
 
     def _start_sweep(self) -> None:
         """The sweep of idle terminals begun, once, while the platform is served (0.34.2; the review of 2026-11-21,
@@ -2547,63 +2722,63 @@ class PlatformApp(Platform):
             sweeper.join(STOP_WAIT_S)
 
     def open_terminal(self, name: str) -> dict:
-        """A login terminal into the plugin's system, or the one open already where it was. 0.31.0: under way as
-        _under_way says; one made after the stop closed the terminals is closed at once and refused, so none outlives
-        the platform."""
         m = self.machine(name)
-        self._refuse_disabled(name)
-        self._refuse_unmet(m)
-        if "terminal" not in self.hooks(m):
-            raise Refused(HTTPStatus.BAD_REQUEST, f"{name} offers no terminal")
-        self._close_idle()
-        with self._under_way():
+        with self._program(_handler(), m, "terminal"), self._under_way():
+            self._refuse_disabled(name)
+            self._refuse_unmet(m)
+            if "terminal" not in self.hooks(m):
+                raise Refused(HTTPStatus.BAD_REQUEST, f"{name} offers no terminal")
+            work = self._work(_handler())
+            self._close_idle()
             try:
                 with self.traffic.timed(self.NAME, name, "ask", "terminal"), self._inside(m):
                     argv = m.terminal()
-            except Exception as e:  # noqa: BLE001 - not installed: its words
+            except Exception as e:
                 raise Refused(HTTPStatus.CONFLICT, str(e)) from None
-            current = self.terminal_of(name)
-            if current is not None and current.alive:
-                if list(getattr(current, "argv", None) or argv) == list(argv):
-                    return current.read(max(0, current.output.end - KEPT_SHOWN))  # where it was: its last lines
-                self.close_terminal(name)  # another install chosen meanwhile (0.12.0): that one's terminal instead
-            made = getattr(m, "terminal_title", None)
-            with self._inside(m):
+            with self.authorize_hook(_handler(), m, "terminal_title"), self._inside(m):
+                made = getattr(m, "terminal_title", None)
                 title = (made() if callable(made)
                          else f"{getattr(m, 'user', '') or 'you'} in {getattr(m, 'distribution_name', '') or m.title}")
-            term = (self._terminal_of or (lambda a, t: Terminal(a, title=t)))(argv, title)
-            with self._lock:
-                stopping = self._stopping  # the stop began meanwhile: it has closed the terminals it held already
-                if not stopping:
-                    self._terminals[name] = term
-            if stopping:
-                term.close()
-                raise Refused(HTTPStatus.SERVICE_UNAVAILABLE, STOPPING)
-        self.log(f"platform: a terminal opened into {name}")
-        return term.read(0)
+            self._stopped_shows_no_one()
+            answer = work.open_terminal(name, argv, title, factory=self._terminal_of, keep=KEPT_SHOWN)
+            self.log(f"platform: a terminal opened into {name}")
+            return answer
 
-    def close_terminal(self, name: str) -> bool:
-        with self._lock:
-            term = self._terminals.pop(name, None)
-        if term is None:
-            return False
-        term.close()
-        self.traffic.record(self.NAME, self._terminal_program(term), "stream", "closed")
-        self.log(f"platform: the terminal into {name} closed")
-        return True
-
-    @staticmethod
-    def _terminal_program(term) -> str:
-        """The program a login terminal runs, as a link's end (process:wsl)."""
-        return f"process:{program_name(None, list(getattr(term, 'argv', None) or [])) or 'terminal'}"
+    def _terminal_request(self, handler, m, action, body, query):
+        name = m.name
+        with self._program(handler, m, "terminal"):
+            work = self._work(handler)
+            try:
+                if action == "terminal":
+                    got = work.read(name, int(query.get("since") or 0), _wait(query))
+                    self._close_idle()
+                    return got
+                if action == "terminal/input":
+                    data = body.get("data")
+                    if not isinstance(data, str) or len(data) > MAX_INPUT:
+                        raise Refused(HTTPStatus.BAD_REQUEST, f"data is the keys typed, at most {MAX_INPUT} characters")
+                    work.write(name, data)
+                    self.traffic.record(self.NAME, "process:terminal", "stream", "keys typed")
+                    return {"sent": len(data)}
+                if work.close_terminal(name):
+                    self.traffic.record(self.NAME, "process:terminal", "stream", "closed")
+                    self.log(f"platform: the terminal into {name} closed")
+                    return {"closed": True}
+            except KeyError:
+                pass
+            raise Refused(HTTPStatus.NOT_FOUND, f"no terminal is open into {name}")
 
     def start(self, *args, **kwargs) -> str:
         """The frame's start (its page served at its port); the asks and jobs a stop refused are taken again, and
         (0.34.2) idle terminals are swept while it is served."""
+        start_serving(None)
+        if deployment.hosted():
+            self.once = True
         with self._lock:
             self._stopping = False
         url = super().start(*args, **kwargs)
-        self._start_sweep()
+        if not deployment.hosted():
+            self._start_sweep()
         return url
 
     def stop(self) -> None:
@@ -2620,10 +2795,16 @@ class PlatformApp(Platform):
         down (_wind_down)."""
         with self._lock:
             self._stopping = True  # nothing new is begun from now on, until it starts again
-            terms, self._terminals = list(self._terminals.values()), {}
+            workers = list(self._workers)
         self._end_sweep()
-        for t in terms:
-            t.close()
+        for name, action, thread, cancels in workers:
+            if thread.is_alive() and cancels:
+                self.log(f"platform: {name}'s {action} asked to stop: the platform stops")
+                self.traffic.record(self.NAME, name, "change", f"{action} asked to stop")
+        try:
+            self.work.shutdown()
+        except RuntimeError as e:
+            say(self.log, "warn", f"platform: {e}")
         try:
             self._end_server()  # the page first, as before 0.35.0: nothing new comes while the rest ends
         finally:
@@ -2647,34 +2828,24 @@ class PlatformApp(Platform):
         process, as before, and (0.34.2) each is named in the log as running on."""
         deadline = min(time.monotonic() + STOP_WAIT_S, deadline if deadline is not None else math.inf)
         with self._lock:
-            jobs = [(name, job) for name, job in self._setups.items() if job.running]
-        asked = []
-        for name, job in jobs:
-            if not job.cancels:
-                # 0.34.2 (the review of 2026-11-21, item 26): said, not left unsaid. The programs it started (a
-                # setup's or an update's behind wsl.exe or sudo) are not this process's children to end: they may
-                # outlive the platform until the library's jobs take a cancel and end what they started
-                say(self.log, "warn", f"platform: {name}'s {job.action} runs on as the platform stops: it takes no "
-                                      "cancel, and what it started may outlive the platform")
-                continue
-            if not job.cancelling:  # one its page asked to stop already is waited for, not asked again
-                if not job.cancel():
-                    continue  # its work has just ended
-                self.log(f"platform: {name}'s {job.action} asked to stop: the platform stops")
-                self.traffic.record(self.NAME, name, "change", f"{job.action} asked to stop")
-            asked.append((name, job))
-        with self._lock:
+            workers = list(self._workers)
             while self._asking and deadline - time.monotonic() > 0:
                 self._asked.wait(deadline - time.monotonic())
             asking = self._asking
         if asking:
             say(self.log, "warn", f"platform: {asking} ask{'' if asking == 1 else 's'} of its plugins still under "
                                   f"way after {STOP_WAIT_S:g} s: the plugins are told that it stops all the same")
-        for name, job in asked:
-            if job.thread is not threading.current_thread():  # (a job's own hook stopping the platform: not waited for)
-                job.thread.join(max(0.0, deadline - time.monotonic()))
-            if job.running:
-                say(self.log, "warn", f"platform: {name}'s {job.action} has not ended {STOP_WAIT_S:g} s after it was "
+        for name, action, thread, cancels in workers:
+            if not thread.is_alive():
+                continue
+            if not cancels:
+                say(self.log, "warn", f"platform: {name}'s {action} runs on as the platform stops: it takes no "
+                                      "cancel, and what it started may outlive the platform")
+                continue
+            if thread is not threading.current_thread():
+                thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                say(self.log, "warn", f"platform: {name}'s {action} has not ended {STOP_WAIT_S:g} s after it was "
                                       "asked to stop")
 
     def _tell_stopping(self, sig=lifecycle.Signal.TERM, deadline: float | None = None) -> list[dict]:
@@ -2698,6 +2869,8 @@ class PlatformApp(Platform):
                 if isinstance(m, Plugin) and getattr(m, "app", None) is self:
                     items.append((name, m))  # its own signal: its app_stopping, then what was started for it
                     continue
+                if deployment.hosted() and not self._visible(m, "app_stopping"):
+                    continue
                 stopping = getattr(m, "app_stopping", None)
                 if callable(stopping):
                     items.append((name, _Told(name, lambda stopping=stopping: stopping(), self._emitter(m))))
@@ -2718,6 +2891,7 @@ class PlatformApp(Platform):
                                       f"grace: {r.get('why')}")
         return out
 
+    @_request_scope
     def api(self, handler, method: str, path: str, query: dict, body: dict | None):
         body = body or {}
         self._recall_internet(handler, method, path)  # 0.40.0: GET /api/needs (the frame's) brings the switch back once
@@ -2732,10 +2906,11 @@ class PlatformApp(Platform):
             with self._drawing(handler):
                 return 200, {"assistants": self.assistants()}
         if method == "GET" and path == "/api/docker":
+            deployment.check_setting("host Docker", None)
             return 200, docker_mod.Docker(env={}).describe()
         if method == "GET" and path == "/api/machines":
             with self._drawing(handler):
-                return 200, {"machines": [self.machine_status(m) for m in self.machines().values()]}
+                return 200, {"machines": list(self._machine_statuses().values())}
         if method == "GET" and path == "/api/instances":
             with self._drawing(handler):
                 return 200, {"instances": self.instances()}
@@ -2781,13 +2956,15 @@ class PlatformApp(Platform):
                 # there (a pull's lines, a plan's answer), and any program on the machine read them. The page follows
                 # its job by this route with its session's cookie, so each read of it asks the login
                 self._at_the_page(handler, "A job's lines and its answer are read")
-                with self._lock:
-                    setup = self._setups.get(name)
-                since = int(query.get("since") or 0) if action == "job" else None
-                if setup is not None and since is not None and setup.running and _wait(query):
-                    setup.output.wait(since, _wait(query))  # held until it prints more, or ends
-                return 200, (setup.describe(since=since) if setup else {"machine": name, "running": False, "lines": [], "done": None,
-                                                                       "text": "", "from": 0, "offset": 0})
+                work = self._work(handler)
+                setup = work.job(name)
+                if setup is None:
+                    raise Refused(HTTPStatus.NOT_FOUND, f"no job for {name}")
+                with self._job_access(m, setup):
+                    since = int(query.get("since") or 0) if action == "job" else None
+                    if since is not None and work.job(name, since=since, wait=_wait(query)) is not setup:
+                        raise Refused(HTTPStatus.NOT_FOUND, f"job for {name} has ended")
+                    return 200, setup.describe(since=since)
             if method == "GET" and action == "check":
                 with self._drawing(handler):
                     return 200, self.check(name)
@@ -2822,25 +2999,10 @@ class PlatformApp(Platform):
                 return 200, self.open_terminal(name)
             if action == "terminal" and method == "GET":
                 self._at_the_page(handler, "A terminal is read")
-                term = self.terminal_of(name)
-                if term is None:
-                    raise Refused(HTTPStatus.NOT_FOUND, f"no terminal is open into {name}")
-                got = term.read(int(query.get("since") or 0), _wait(query))
-                self._close_idle()
-                return 200, got
-            if action == "terminal/input" and method == "POST":
-                self._at_the_page(handler, "A terminal is typed into")
-                data, term = body.get("data"), self.terminal_of(name)
-                if not isinstance(data, str) or len(data) > MAX_INPUT:
-                    raise Refused(HTTPStatus.BAD_REQUEST, f"data is the keys typed, at most {MAX_INPUT} characters")
-                if term is None or not term.alive:
-                    raise Refused(HTTPStatus.CONFLICT, f"no terminal is open into {name}")
-                term.write(data)
-                self.traffic.record(self.NAME, self._terminal_program(term), "stream", "keys typed")  # never the keys
-                return 200, {"sent": len(data)}
-            if action == "terminal/close" and method == "POST":
-                self._at_the_page(handler, "A terminal is closed")
-                return 200, {"closed": self.close_terminal(name)}
+                return 200, self._terminal_request(handler, m, action, body, query)
+            if method == "POST" and action in ("terminal/input", "terminal/close"):
+                self._at_the_page(handler, "A terminal is typed into" if action == "terminal/input" else "A terminal is closed")
+                return 200, self._terminal_request(handler, m, action, body, query)
             if method == "POST" and action == "setup":
                 self._at_the_page(handler, "A plugin's setup is started")
                 steps = body.get("steps") or None
@@ -2876,4 +3038,20 @@ class PlatformApp(Platform):
                     return 200, self.set_enabled(name, on)
             if action == "run":  # the review of 2026-11-21 (item 26): any program or account here could send it
                 raise Refused(HTTPStatus.NOT_FOUND, 'no route runs a command on a machine (0.34.1): it ran any words given, as root or elevated, with no sign-in and no confirmation. On this machine: liminal-platform machine NAME run -- COMMAND')
+        if deployment.hosted() and path == CODEBASE_PATH:
+            raise Refused(HTTPStatus.FORBIDDEN, "Host repositories are disabled when hosted.")
+        if path == APIS_PATH and query.get("plugin"):
+            plugin = self.plugin(str(query["plugin"]))
+            if plugin is not None:
+                with self.authorize_hook(handler, plugin, "status"), self.authorize_hook(handler, plugin, "api_facts"):
+                    return super().api(handler, method, path, query, body)
+        if path.startswith("/api/plugins/"):
+            name, _, what = path[len("/api/plugins/"):].partition("/")
+            plugin = self.plugin(name)
+            if plugin is not None:
+                with contextlib.ExitStack() as guards:
+                    hooks = ("status", what, "api_facts") if what == "apis" else ("status", what)
+                    for hook in hooks:
+                        guards.enter_context(self.authorize_hook(handler, plugin, hook))
+                    return super().api(handler, method, path, query, body)
         return super().api(handler, method, path, query, body)

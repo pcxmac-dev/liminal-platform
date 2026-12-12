@@ -192,10 +192,10 @@ def test_a_job_of_an_undeclared_hook_is_started_only_by_a_person_at_the_page():
     try:
         app.present = lambda handler: False
         status, said = _api(app, "POST", "/api/machines/jobs/job", body)
-        assert status == 401 and "jobs" not in app._setups and jobs.asked == []
+        assert status == 401 and not app._workers and jobs.asked == []
         app.present = lambda handler: True
         assert _api(app, "POST", "/api/machines/jobs/job", body)[0] == 202
-        job = app._setups["jobs"]
+        job = app._work(None).job("jobs")
         job.thread.join(10)
         assert not job.thread.is_alive() and jobs.asked == [("apply", "page")]  # the page, in the job's own thread
     finally:
@@ -227,8 +227,8 @@ def test_its_internal_api_tab_is_handed_each_hooks_audience():
         app.stop()
 
 
-def test_with_a_library_before_the_closed_default_the_login_is_asked_for_page_only_hooks_alone(monkeypatch):
-    """liminal-libs before 1.107.0 has no internal.audience: the platform asks its login as it did (0.34.0)."""
+def test_a_missing_audience_check_cannot_fall_back_to_page_only_hooks(monkeypatch):
+    """Without a usable audience check even a declared read cannot establish its audience."""
     class Before:
         plugin_only = staticmethod(lambda plugin: tuple(getattr(plugin, "PLUGIN_ONLY_HOOKS", ())))
         page_only = staticmethod(lambda plugin: tuple(getattr(plugin, "PAGE_ONLY_HOOKS", ())))
@@ -238,10 +238,7 @@ def test_with_a_library_before_the_closed_default_the_login_is_asked_for_page_on
         PAGE_ONLY_HOOKS = ("apply",)
 
     monkeypatch.setattr(app_module, "internal_mod", Before)
-    assert (person_alone(Paged(), "apply"), person_alone(Paged(), "view"), person_alone(Paged(), "lend"),
-            person_alone(Paged(), "look")) == (True, False, False, False)
-    monkeypatch.setattr(app_module, "internal_mod", None)
-    assert person_alone(Paged(), "apply") is True and person_alone(Paged(), "view") is False
+    assert all(person_alone(Paged(), hook) for hook in ("apply", "view", "lend", "look"))
 
 
 @needs_closed

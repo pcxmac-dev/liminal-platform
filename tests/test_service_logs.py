@@ -4,7 +4,7 @@ program on this machine. The library declares it no read any more, so the platfo
 it as for every hook but a declared read: refused (401) for no one, asked as the page for a person signed in there.
 Nothing of the platform changed for it: this holds the library's fix at the platform's door. 0.43.0 with liminal-libs
 1.118.0 (the T43 review's M2, Q2 (a)): it is a LOG_HOOK too, so at the page it is the admin's alone (403 for any other
-person signed in there).
+person signed in there). Since 0.44.0 the engine guard can refuse even a read before the page check.
 
 The library's stand-in container plugin on a FakeDocker; the app asked directly, as its server asks it: nothing is
 served, no port is opened, no process is started (conftest's no_outside fails a test that does)."""
@@ -51,19 +51,24 @@ def _app(tmp_path):
     return app, host
 
 
-def test_a_services_log_is_asked_only_from_the_page_a_person_is_signed_in_at(tmp_path):
+def test_a_services_log_is_asked_only_from_the_page_a_person_is_signed_in_at(tmp_path, monkeypatch):
     app, host = _app(tmp_path)
     try:
         assert person_alone(host, C.HOSTED_LOGS) and not person_alone(host, C.HOSTING)
         ask = {"hook": C.HOSTED_LOGS, "args": ["jenkins/ci"]}
         for said in (False, None):  # a program on this machine, a browser not signed in; a platform with no login
-            app.present = lambda handler, said=said: said
-            status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
-            assert status == 401
-            assert got["words"] == f"{host.title}'s hosted_logs is asked only from its page, and {NOT_SHOWN}"
-            assert host.asked == []  # never reached
-            assert _api(app, "POST", f"/api/machines/{host.name}/ask", {"hook": C.HOSTING, "args": []})[0] == 200
-        app.present = lambda handler: True  # the page a person is signed in at: the admin's alone (0.43.0, Q2 (a))
+            with monkeypatch.context() as patch:
+                path = f"/api/machines/{host.name}/ask"
+                patch.setattr(app, "present", lambda handler, *a, **kw: said)
+                assert _api(app, "POST", path, ask)[0] == 403
+                assert _api(app, "POST", path, {"hook": C.HOSTING, "args": []})[0] == 403
+                # Engine proof alone cannot replace the independent page proof for a log hook.
+                patch.setattr(app, "present", lambda handler, *a, **kw: True if kw.get("flags") else said)
+                status, got = _api(app, "POST", path, ask)
+                assert status == 401
+                assert got["words"] == f"{host.title}'s hosted_logs is asked only from its page, and {NOT_SHOWN}"
+                assert host.asked == []  # never reached
+                assert _api(app, "POST", path, {"hook": C.HOSTING, "args": []})[0] == 200
         app.is_admin = lambda handler: False
         status, got = _api(app, "POST", f"/api/machines/{host.name}/ask", ask)
         assert (status, got) == (403, {"error": ADMIN_ONLY, "admin": False}) and host.asked == []

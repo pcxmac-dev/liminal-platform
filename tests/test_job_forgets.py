@@ -115,7 +115,6 @@ class Rights(MachinePlugin):
         return {"said": "nobody stopped it", "ok": False}
 
 
-@pytest.mark.usefixtures("an_output_that_takes_a_cancel")  # a library before 1.62.0: its output in 1.62.0's shape
 @pytest.mark.parametrize("hook, answered", [("fine", 202), ("fails", 202), ("refuses", 400), ("slow", 202)])
 def test_the_platforms_job_route_lets_go_of_a_password_however_its_job_ends(hook, answered):
     plugin = Rights()
@@ -133,7 +132,7 @@ def test_the_platforms_job_route_lets_go_of_a_password_however_its_job_ends(hook
         if hook == "slow":
             assert plugin.began.wait(5)
             assert app.api(None, "POST", "/api/machines/rights/job/cancel", {}, {})[0] == 202
-        job = app._setups.get("rights")  # kept for its panel; one refused before its first line is forgotten
+        job = app._work(None).job("rights")  # kept for its panel; one refused before its first line is forgotten
         if job is not None:
             job.thread.join(10)
         gc.collect()

@@ -294,3 +294,21 @@ def test_the_page_asks_before_every_change_and_twice_for_a_server_off_this_machi
     assert "const dbSecret = (name) => `<input name=\"${name}\" type=\"password\" ${kb('secret'" in js  # never shown
     css = (PlatformApp.STATIC / "platform.css").read_text(encoding="utf-8")
     assert ".db-form {" in css and ".db-ask.second {" in css
+
+
+@pytest.mark.parametrize("action, requirement", [("test", "test"), ("new", "new_database"),
+                                                 ("connect", "connect_to"), ("share", "instances")])
+def test_database_actions_guarded_before_lazy_attachment(found, person, monkeypatch, action, requirement):
+    monkeypatch.setattr(person, "is_admin", lambda self, session: False)
+    found.flat.ROOT_HOOKS = (requirement,)
+    status, _ = post(found.app, plugin="sqlite", action=action, confirm=True, name="archive")
+    assert status == 403 and found.flat.app is None and not found.env
+
+
+def test_database_aggregate_filters_before_attachment_or_status(found, person, monkeypatch):
+    monkeypatch.setattr(person, "is_admin", lambda self, session: False)
+    found.served.ENGINE_HOOKS = ("status",)
+    monkeypatch.setattr(found.served, "status", lambda folder: pytest.fail("read a restricted database"))
+    status, body = api_answer(found.app, "GET", "/api/databases/plugins")
+    assert status == 200 and [row["name"] for row in body["plugins"]] == ["sqlite"]
+    assert found.flat.app is found.app and found.served.app is None
